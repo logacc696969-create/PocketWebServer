@@ -2,17 +2,47 @@ name: Build APK
 
 on:
   workflow_dispatch:
+    inputs:
+      check_reproducible:
+        description: 'Build APK 2 lan voi CUNG dau vao de kiem tra Gradle/AGP co tat dinh khong (them vai phut; HANDOFF.md muc 1az)'
+        type: boolean
+        default: false
   push:
     branches: [ main ]
+    tags: [ 'v*' ]   # dung tag vX.Y.Z de phat hanh (job release o cuoi file) - HANDOFF.md muc 1bg
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      # "true" chi khi ban phat hanh da duoc KY bang khoa rieng va qua apk_signer_check.py (job release dua vao day de TU CHOI neu khong co)
+      release_signed: ${{ steps.relsign.outputs.signed }}
+    env:
+      # Co secret khoa phat hanh hay khong (secrets khong dung duoc truc tiep trong `if:`). Cach tao khoa: docs/RELEASE_SIGNING.md
+      HAS_RELEASE_KEY: ${{ secrets.RELEASE_KEYSTORE_B64 != '' }}
+      # Bao cao xac minh toan ven moi file tai ve (HANDOFF.md muc 1bc): scripts/lib/verify_download.sh ghi vao day,
+      # buoc "Luu manifest DAU VAO" ben duoi dua vao artifact build-inputs. Dat bien repo VERIFY_STRICT=1 de DUNG build
+      # khi 1 file khong doi chieu duoc hash (mac dinh: chi canh bao; hash SAI thi LUON dung build).
+      VERIFY_REPORT: /tmp/verify-report.tsv
+      VERIFY_STRICT: ${{ vars.VERIFY_STRICT || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Giai nen file zip nguon (repo chi luu file zip, khong checkin source truc tiep)
+        # Repo nay KHONG luu source truc tiep o goc (kieu git thong thuong) -
+        # chi luu 1 file .zip nguon + rieng .github/workflows/ (workflow
+        # phai la file that, GitHub Actions doc no truoc khi chay job nen
+        # khong the nam trong zip). Buoc nay tu dong TIM file .zip (khong
+        # doan cung ten, vi khong biet nguoi dùng dat ten gi) roi giai nen ra
+        # goc repo - moi buoc PHIA SAU (chmod, doc site.config.json, build
+        # Gradle...) deu can "scripts/", "app/"... nam THAT o goc thi moi
+        # chay duoc, dung nhu 1 repo checkin source binh thuong.
+        #
+        # Neu file zip co 1 thu muc con DUY NHAT boc het moi thu ben trong
+        # (vd "wp-pocket-server/scripts/...", "wp-pocket-server/app/..."),
+        # tu dong "nhay" vao trong do truoc khi copy - tranh bi lech 1 cap
+        # thu muc (dung nguyen nhan gay loi build #8).
         run: |
           ZIP_FILE=$(find . -maxdepth 1 -iname "*.zip" | head -1)
           if [ -z "$ZIP_FILE" ]; then
@@ -47,6 +77,332 @@ jobs:
           echo "=== Toan bo cay thu muc goc, toi da 2 cap (bo qua .git) ==="
           find . -maxdepth 2 -not -path './.git*' | sort
 
+      - name: Kiem tra cu phap PHP/shell/nginx TRUOC khi build (de xuat DeepSeek muc L2)
+        # Bat loi cu phap NGAY o day (vai giay) thay vi doi het build Gradle +
+        # tai Termux xong (vai phut) roi moi biet APK hong vi 1 dau ngoac
+        # thieu trong file .php/.sh - dung DUNG cong cu that (khong phai doc
+        # mat/doan) da dung de kiem chung thu cong tung vong sua HANDOFF.md:
+        # `php -l`, `sh -n`/`bash -n` tuy shebang, `nginx -t`, `php-fpm -t`
+        # voi file .template duoc thay placeholder bang gia tri gia (giong
+        # het cach start-lamp.sh thay that luc chay). CHI fail build o loi
+        # THAT (cu phap sai) - canh bao shellcheck muc "warning" chi IN RA
+        # de tham khao, KHONG lam fail (nhieu canh bao muc do nay la co chu
+        # y, da ghi chu thich rieng trong code, xem HANDOFF.md).
+        run: |
+          set -uo pipefail
+          echo "== Cai cong cu kiem tra (khong anh huong may build that - chi dung de LINT) =="
+          sudo apt-get update -qq
+          # php-mysql + mariadb-server + jq + unzip + apache2-utils: de cac test TICH HOP (staging voi MariaDB/WordPress that,
+          # loadtest) CHAY THAT. Truoc day thieu cac goi nay nen staging-realdb-test.py luon "bo qua" (exit 0) tren CI.
+          # php-apcu (HANDOFF.md muc 1bd): BAT BUOC cho test - san pham gai object-cache.php (APCu) len may that; truoc 1bd CI khong cai nen
+          # lop loi 'cache APCu giu du lieu CU khi WP-CLI/Adminer/khoi phuc doi DB tu ngoai' khong bao gio duoc bat.
+          sudo apt-get install -y -qq php-cli php-fpm php-dev php-mysql php-sqlite3 php-mbstring php-xml php-curl php-apcu cmake nginx-light shellcheck mariadb-server mariadb-client jq unzip apache2-utils python3-opencv python3-numpy
+          # python3-opencv + python3-numpy (HANDOFF.md muc 1bq): qr-code-test.py giai ma QR bang OpenCV that (goi apt cua distro, khong pip).
+          # libnss3-tools (certutil) + Playwright/Chromium (HANDOFF.md muc 1by-G): lan-tls-browser-test.py mo https://<IP> bang trinh duyet THAT sau khi cai CA vao kho NSS.
+          # Cai CHAT (loi la dung build, khong "bo qua im lang"): bai kiem do dat LAN_TLS_BROWSER_REQUIRE=1.
+          sudo apt-get install -y -qq libnss3-tools
+          python3 -m pip install --quiet --break-system-packages "playwright==1.63.0" || python3 -m pip install --quiet "playwright==1.63.0"
+          python3 -m playwright install --with-deps chromium
+
+          # HANDOFF.md muc 1br-J: cac bai kiem thu bao mat TREN WORDPRESS THAT (wp-real-test.py, wp-2fa-test.py, security-vuln-test.py phan 12) can ma nguon WordPress
+          # + plugin SQLite. Tai tu GitHub (khong can wordpress.org), ghim phien ban. Tai khong duoc -> CANH BAO va cac bai do tu bo qua (exit 0) - khong phai loi code.
+          WPDEPS="$RUNNER_TEMP/wp-test-deps"; rm -rf "$WPDEPS"; mkdir -p "$WPDEPS"
+          if git clone -q --depth 1 --branch 7.1.4 https://github.com/WordPress/WordPress.git "$WPDEPS/wordpress" \
+             && git clone -q --depth 1 https://github.com/WordPress/sqlite-database-integration.git "$WPDEPS/sqlite-integration"; then
+            export WP_REAL_SRC="$WPDEPS/wordpress" WP_SQLITE_SRC="$WPDEPS/sqlite-integration"
+            # Plugin lon that de do bao dong gia cua bo quet ma doc (chi quet, khong chay). Chi 2 plugin de CI khong cham; Elementor/WooCommerce chay duoc o may nha.
+            EXTRA=""
+            for pl in takayukister/contact-form-7 Yoast/wordpress-seo; do
+              if git clone -q --depth 1 "https://github.com/$pl.git" "$WPDEPS/$(basename "$pl")" 2>/dev/null; then EXTRA="$EXTRA:$WPDEPS/$(basename "$pl")"; fi
+            done
+            export WP_EXTRA_PLUGINS="${EXTRA#:}"
+            echo "WordPress that + SQLite: OK (WP_EXTRA_PLUGINS=${WP_EXTRA_PLUGINS:-trong})"
+          else
+            echo "::warning::Khong tai duoc ma nguon WordPress/plugin SQLite tu GitHub - cac bai kiem thu tren WordPress that se BO QUA (khong phai loi code)"
+          fi
+
+          FAIL=0
+
+          echo ""
+          echo "== php -l cho moi file .php trong scripts/ =="
+          while IFS= read -r -d '' f; do
+            if ! out=$(php -l "$f" 2>&1); then
+              echo "LOI CU PHAP PHP: $f"
+              echo "$out"
+              FAIL=1
+            fi
+          done < <(find scripts -name '*.php' -print0)
+
+          echo ""
+          echo "== sh -n / bash -n cho moi file .sh trong scripts/ (chon dung interpreter theo shebang) =="
+          while IFS= read -r -d '' f; do
+            if head -1 "$f" | grep -q 'bash'; then
+              CHK="bash"
+            else
+              CHK="sh"
+            fi
+            if ! out=$("$CHK" -n "$f" 2>&1); then
+              echo "LOI CU PHAP SHELL ($CHK -n): $f"
+              echo "$out"
+              FAIL=1
+            fi
+          done < <(find scripts -name '*.sh' -print0)
+
+          echo ""
+          echo "== Kiem tra tinh Kotlin/PHP/tai nguyen Android (khong can kotlinc; HANDOFF.md muc 1bk): ngoac/chu thich long nhau, R.*, viewBinding, getString, Prefs.KEY_* =="
+          if ! out=$(python3 scripts/tools/lex-check.py scripts app 2>&1); then
+            echo "$out"
+            echo "LOI: lex-check (ngoac/chuoi/chu thich Kotlin+PHP)"
+            FAIL=1
+          else
+            echo "$out" | tail -1
+          fi
+          if ! out=$(python3 scripts/tools/android-ref-check.py . 2>&1); then
+            echo "$out"
+            echo "LOI: android-ref-check (tham chieu tai nguyen/viewBinding/Object.ham)"
+            FAIL=1
+          else
+            echo "$out" | tail -1
+          fi
+
+          echo ""
+          echo "== shellcheck muc warning (chi CANH BAO, khong lam fail build) =="
+          find scripts -name '*.sh' -print0 | xargs -0 -I{} shellcheck -s bash -S warning {} || true
+
+          echo ""
+          echo "== nginx -t + php-fpm -t voi placeholder gia (giong start-lamp.sh se thay luc chay that) =="
+          WORK="$RUNNER_TEMP/nginx-lint-check"
+          rm -rf "$WORK"; mkdir -p "$WORK/rundir" "$WORK/docroot" "$WORK/files"
+          sed \
+            -e "s#__DOCROOT__#$WORK/docroot#g" \
+            -e "s#__PORT__#18080#g" \
+            -e "s#__FPM_SOCK__#$WORK/rundir/fpm.sock#g" \
+            -e "s#__RUNDIR__#$WORK/rundir#g" \
+            -e "s|__CF_REALIP_DIRECTIVES__|# (khong co realip trong lan kiem tra nay)|g" \
+            scripts/runtimes/templates/nginx.conf.template > "$WORK/nginx.conf"
+          if ! out=$(nginx -t -c "$WORK/nginx.conf" 2>&1); then
+            echo "LOI CU PHAP NGINX:"
+            echo "$out"
+            FAIL=1
+          else
+            echo "nginx -t: OK"
+          fi
+
+          sed \
+            -e "s#__FPM_SOCK__#$WORK/rundir/fpm.sock#g" \
+            -e "s#__RUNDIR__#$WORK/rundir#g" \
+            -e "s#__FILESDIR__#$WORK/files#g" \
+            scripts/runtimes/templates/php-fpm.conf.template > "$WORK/php-fpm.conf"
+          # Goi ten binary CU THE (vd "php-fpm8.3") - goi PHP tren Ubuntu
+          # KHONG tao san symlink dung "php-fpm" (da tu kiem chung that, khac
+          # voi "php" - co symlink chung). Tim DONG (khong hardcode so ban)
+          # de khong hong khi ubuntu-latest doi ban PHP mac dinh sau nay.
+          PHP_FPM_BIN=$(command -v php-fpm || find /usr/sbin /usr/bin -maxdepth 1 -name 'php-fpm*' 2>/dev/null | head -n1)
+          if [ -z "$PHP_FPM_BIN" ]; then
+            echo "LOI: khong tim thay binary php-fpm nao sau khi cai dat goi php-fpm"
+            FAIL=1
+          # "-R": cho phep kiem tra du la dang chay quyen root (dung tren CI
+          # runner) - CHI anh huong ban than lenh -t nay, KHONG anh huong may
+          # Android that (luon chay non-root, xem HANDOFF.md muc 7).
+          elif ! out=$(sudo "$PHP_FPM_BIN" -t -R -y "$WORK/php-fpm.conf" -c /dev/null 2>&1); then
+            echo "LOI CU PHAP PHP-FPM:"
+            echo "$out"
+            FAIL=1
+          else
+            echo "php-fpm -t: OK (dung binary $PHP_FPM_BIN)"
+          fi
+
+          echo ""
+          echo "== Kiem thu HANH VI tat sach cua start-lamp.sh (tien trinh that, xem scripts/tests/ + HANDOFF.md muc 1au) =="
+          if ! out=$(sh scripts/tests/graceful-stop-test.sh 2>&1); then
+            echo "$out"
+            echo "LOI: kiem thu tat sach THAT BAI"
+            FAIL=1
+          else
+            echo "$out" | tail -1
+          fi
+
+          echo ""
+          echo "== Kiem thu BAO MAT _admin/ + router Lite bang PHP that (xem HANDOFF.md muc 1av) =="
+          if ! out=$(python3 scripts/tests/admin-security-test.py 2>&1); then
+            echo "$out" | grep -E "FAIL|TONG KET"
+            echo "LOI: kiem thu bao mat _admin/ THAT BAI"
+            FAIL=1
+          else
+            echo "$out" | tail -1
+          fi
+          # PDF DeepSeek #3 (HANDOFF.md muc 1bs): canh bao "_admin/ qua HTTP khong ma hoa" - chay ham PHP that tren cac gia tri $_SERVER
+          if ! out=$(python3 scripts/tests/admin-cleartext-test.py 2>&1); then
+            echo "$out" | grep -E "FAIL|TONG KET"
+            echo "LOI: kiem thu canh bao _admin/ HTTP THAT BAI"
+            FAIL=1
+          else
+            echo "$out" | tail -1
+          fi
+          # Vong 1ch (HANDOFF.md muc 1ch): mat khau quan tri CHI luu dang BAM (PBKDF2) + trang thai _admin/ nam trong admin-private/ + master php-fpm RIENG cho _admin/
+          for t in admin-password-hash-test.py admin-fpm-split-test.py admin-fpm-split-real-test.py; do
+            if ! out=$(python3 scripts/tests/$t 2>&1); then
+              echo "$out" | grep -E "FAIL|TONG KET"
+              echo "LOI: kiem thu $t THAT BAI"
+              FAIL=1
+            else
+              echo "$t: $(echo "$out" | tail -1)"
+            fi
+          done
+          # Vong 1ci (HANDOFF.md muc 1ci): ma chuong trinh (_supervisor/, _admin/, wake-mariadb.php) o filesDir/code NGOAI thu muc web + pool php-fpm cong khai chay Landlock "cho-phep"
+          # (cam ca goc du lieu, chi mo web/staging/rollback/pub; doc code/ + lamp-run/) + master quan tri khong cach ly tep (chi khi chan duoc connect() toi php-admin.sock; nguoc lai giu
+          # chinh sach cu) + don worker mo coi cua master cong khai. Chay WordPress THAT: cai dat, dang nhap, bai viet, tai anh, Staging (clone/phuc vu/promote), tan cong tu ben trong pool.
+          # CODELAYOUT_REQUIRE=1: runner CI co Landlock + seccomp USER_NOTIF nen cac nhanh do KHONG duoc 'bo qua' (xanh gia).
+          if ! out=$(CODELAYOUT_REQUIRE=1 ADMINSPLIT_REQUIRE=1 python3 scripts/tests/code-layout-real-test.py 2>&1); then
+            echo "$out" | grep -E "FAIL|TONG KET"
+            echo "LOI: kiem thu code-layout-real-test.py THAT BAI"
+            FAIL=1
+          else
+            echo "code-layout-real-test.py: $(echo "$out" | tail -1)"
+          fi
+          # Danh sach IP xau voi DU LIEU THAT (HANDOFF.md muc 1by-H): ban sao Spamhaus DROP tren GitHub (firehol/blocklist-ipsets; day la BAN SAO, khong phai tai truc tiep
+          # tu Spamhaus) -> ma san pham that -> nginx that. Lay du lieu loi = dung build (THREATFEED_REAL_REQUIRE=1, khong "bo qua im lang").
+          TF_DIR="${TMPDIR:-/tmp}/tf-real-data"; rm -rf "$TF_DIR"
+          git clone --quiet --depth 1 --filter=blob:none --no-checkout https://github.com/firehol/blocklist-ipsets.git "$TF_DIR"
+          git -C "$TF_DIR" sparse-checkout init --no-cone && git -C "$TF_DIR" sparse-checkout set /spamhaus_drop.netset && git -C "$TF_DIR" checkout --quiet
+          if ! out=$(SPAMHAUS_DROP_FILE="$TF_DIR/spamhaus_drop.netset" THREATFEED_REAL_REQUIRE=1 python3 scripts/tests/threatfeed-real-data-test.py 2>&1); then
+            echo "$out" | grep -E "FAIL|TONG KET"
+            echo "LOI: kiem thu danh sach IP xau voi du lieu Spamhaus THAT THAT BAI"
+            FAIL=1
+          else
+            echo "$out" | tail -1
+          fi
+          # L3 (PDF 2): ktlint 1.3.1 (SHA-256 ghim trong script) voi cac quy tac dung/sai o .editorconfig; ktlint-test.py dung lai chinh ban vua tai (KTLINT)
+          if out=$(bash scripts/tools/ktlint-check.sh 2>&1); then
+            echo "ktlint: sach"
+          else
+            echo "$out" | tail -25
+            echo "LOI: ktlint (scripts/tools/ktlint-check.sh) bao loi - chay local: scripts/tools/ktlint-check.sh --format"
+            FAIL=1
+          fi
+          export KTLINT="${TMPDIR:-/tmp}/ktlint-1.3.1"
+          for t in strings-format-test.py kotlin-app-compile-test.py apk-size-report-test.py apk-single-test.py android-security-wiring-test.py release-signing-test.py shield-test.py upload-guard-test.py security-guard-test.py security-extras-test.py security-integrity-test.py security-autoq-test.py security-scan-test.py security-center-test.py security-center-extras-test.py security-events-contract-test.py security-vuln-test.py security-plugin-verify-test.py timezone-test.py ktlint-test.py image-real-test.py consent-wiring-test.py consent-real-test.py ci-wiring-test.py php-harden-test.py limit-conn-test.py login-gate-test.py supply-chain-test.py admin-session-test.py objectcache-epoch-test.py nginx-deny-test.py admin-thirdparty-test.py staging-fault-test.py core-rollback-test.py plugin-rollback-test.py sitecheck-test.py threatfeed-test.py plugin-guard-test.py vpatch-test.py mutation-tool-test.py handoff-split-test.py emulator-layout-test.py tde-lifecycle-test.py mariadb-tde-test.py s3-backup-test.py mem-sleep-test.py edge-to-edge-test.py empty-states-test.py section-groups-test.py staging-realdb-test.py staging-realwp-test.py fullstack-realwp-test.py slowlog-test.py pagecache-test.py pagecache-purge-test.py healthz-test.py ipv6-test.py elf-closure-test.py collect-libs-test.sh generic-runtime-lib-test.sh generic-supervisor-test.py runtime-scripts-test.py front-proxy-test.py site-profile-test.py generic-php-test.py site-deps-test.py startlamp-loop-test.py mu-plugin-test.py preset-test.py i18n-parity-test.py termux-lock-test.py reproducible-zip-test.sh loadtest-test.sh static-tools-test.py uptime-port-test.py uptime-guide-test.py sbom-test.py health-test.py action-audit-test.py dumpscan-port-test.py protect-test.py protect-nginx-test.py alertjson-port-test.py temp-port-test.py verify-restore-test.py update-merge-port-test.py config-validate-test.py data-lifecycle-port-test.py upload-logic-port-test.py docs-consistency-test.py docs-code-sync-test.py java-real-jdk-test.py php-tuning-test.py request-id-test.py secret-store-test.py coverage-script-test.py baseline-profile-test.py ui-state-test.py api-status-test.py api-nginx-real-test.py logs-jsonl-test.py pdf-traceability-test.py pdf3-traceability-test.py qr-code-test.py alert-rules-test.py wsgi-server-test.py asgi-server-test.py wsgi-wiring-test.py wppocket-cli-test.py chaos-test.py restore-marker-test.py chaos-device-test.py legal-docs-test.py extending-docs-test.py a11y-audit-test.py skeleton-test.py image-optimize-test.py value-docs-test.py issue-link-test.py innodb-relaxed-test.py ui-ux-1bt-test.py tde-recovery-tool-test.py tde-keystore-test.py lan-ip-change-test.py lan-tls-browser-test.py gd-min-test.py fetch-bundle-test.py egress-guard-test.py sandbox-test.py generic-sandbox-test.py landlock-test.py gd-freetype-test.py admin-sites-test.py multisite-test.py db-secrets-test.py multisite-real-test.py app-sites-test.py app-sites-real-test.py pack-site-test.py site-files-test.py; do
+            case "$t" in *.sh) RUNNER=bash ;; *) RUNNER=python3 ;; esac   # .sh dung cu phap bash (vd [[ ]] trong reproducible_zip.sh)
+            # FS_REQUIRE_XML=1: runner CI co php-xml (SimpleXML) nen sitemap phai kiem NOI DUNG XML that; neu thieu thi that bai chu khong 'bo qua' (xanh gia).
+            if ! out=$(FS_REQUIRE_XML=1 LAN_PEER_REQUIRE=1 LAN_IP_REQUIRE=1 LAN_TLS_BROWSER_REQUIRE=1 WPCLI_ALLOW_DOWNLOAD=1 GD_MIN_REQUIRE=1 GD_MIN_MUTATE=1 SANDBOX_REQUIRE=1 GSB_REQUIRE=1 $RUNNER scripts/tests/$t 2>&1); then
+              echo "$out" | grep -E "FAIL|TONG KET"
+              echo "LOI: kiem thu $t THAT BAI"
+              FAIL=1
+            else
+              echo "$t: $(echo "$out" | tail -1)"
+            fi
+          done
+          # HANDOFF.md muc 1bv: nhom T cua threatfeed-test.py (tai THAT qua TLS toi may chu gia www.spamhaus.org: chung chi, ten may chu, chuyen huong, kich thuoc,
+          # header, force/min-interval) can root + ghi /etc/hosts + cong 443. Vong lap tren chay KHONG-root nen nhom nay tu bo qua; chay rieng bang sudo voi
+          # TF_REQUIRE_TLS=1 (bo qua = LOI) de khong xanh gia.
+          if ! out=$(sudo -n env "PATH=$PATH" TF_REQUIRE_TLS=1 TF_SECTIONS=T python3 scripts/tests/threatfeed-test.py 2>&1); then
+            echo "$out" | grep -E "FAIL|TONG KET|bo qua" | head -20
+            echo "LOI: threatfeed-test.py nhom T (tai TLS that, sudo) THAT BAI"
+            FAIL=1
+          else
+            echo "threatfeed-test.py nhom T (sudo, TF_REQUIRE_TLS=1): $(echo "$out" | tail -1)"
+          fi
+          # HANDOFF.md muc 1bv (P1.8): ma hoa du lieu khi luu tren MARIADB THAT (mariadb-server da cai bang apt o buoc dau cua job nay; MARIADB_SYSTEM=1 de bai kiem
+          # dung ban he thong). Vong lap tren chi chay phan KHONG can MariaDB (mariadb-tde-test.py in "BO QUA"); phan that chay o day voi TDE_REQUIRE=1 (khong tim
+          # thay MariaDB = HONG chu khong xanh gia). Mac dinh hong -> ::warning:: vi chua tung chay tren runner that (AppArmor/duong dan goi co the khac); dat bien repo
+          # TDE_REAL_STRICT=1 sau lan xanh dau tien de hong thi DUNG build.
+          # 1ci-G: khoa FIFO nam o $DATA/tde/fifo (khong con trong lamp-run/); file_key_management chi doc khoa qua FIFO tu MariaDB >= 11.8 -> tren runner Ubuntu 24.04
+          # (MariaDB 10.11) cac muc keystore that tu in 'BO QUA (MariaDB < 11.8)' (khong phai xanh gia, cung khong phai loi); muon chay that, cai MariaDB >= 11.8 (MARIADB_BASEDIR).
+          # 1bw: + kho khoa Keystore/FIFO (tde-keystore-test.py), danh thuc MariaDB sau Auto-Sleep (wake-mariadb-test.py, can PHP CLI) va TAT ma hoa/giai ma (tde-decrypt-test.py)
+          for t in mariadb-tde-test.py tde-lifecycle-test.py tde-keystore-test.py wake-mariadb-test.py tde-decrypt-test.py mariadb-relaxed-sleep-real-test.py; do
+            if ! out=$(MARIADB_SYSTEM=1 TDE_REQUIRE=1 WAKE_REQUIRE=1 TDE_RECOVERY_REQUIRE=1 MARIADB_REAL_REQUIRE=1 python3 scripts/tests/$t 2>&1); then
+              echo "$out" | grep -E "FAIL|TONG KET|BO QUA" | head -20
+              if [ "${{ vars.TDE_REAL_STRICT || '0' }}" = "1" ]; then
+                echo "LOI: kiem thu ma hoa du lieu tren MariaDB that $t THAT BAI (TDE_REAL_STRICT=1)"
+                FAIL=1
+              else
+                echo "::warning::Kiem thu ma hoa du lieu tren MariaDB that $t THAT BAI - xem log tren (dat TDE_REAL_STRICT=1 de bien thanh loi chan build)"
+              fi
+            else
+              echo "$t (MariaDB he thong): $(echo "$out" | tail -1)"
+            fi
+          done
+          # Bai kiem thu bao mat tren STACK THAT (nginx + php-fpm + WordPress 7.1.4 + plugin lon) va fuzz _admin/. Mac dinh hong -> ::warning:: (de moi truong
+          # runner khac biet khong chan build); dat bien repo SECURITY_REAL_STRICT=1 de hong thi DUNG build (nen bat khi da thay xanh on dinh vai lan).
+          for t in security-nginx-test.py waf-headers-test.py thermal-shed-test.py csrf-origin-test.py lan-tls-test.py lan-tls-keydir-test.py wp-real-test.py wp-2fa-test.py admin-fuzz-test.py; do
+            if ! out=$(FUZZ_ITERS=600 WP_REQUIRE_XML=1 python3 scripts/tests/$t 2>&1); then
+              echo "$out" | grep -E "FAIL|TONG KET" | head -20
+              if [ "${{ vars.SECURITY_REAL_STRICT || '0' }}" = "1" ]; then
+                echo "LOI: kiem thu bao mat tren stack that $t THAT BAI (SECURITY_REAL_STRICT=1)"
+                FAIL=1
+              else
+                echo "::warning::Kiem thu bao mat tren stack that $t THAT BAI - kiem tra log tren (dat SECURITY_REAL_STRICT=1 de bien thanh loi chan build)"
+              fi
+            else
+              echo "$t: $(echo "$out" | tail -1)"
+            fi
+          done
+          if ! out=$(sh scripts/tests/opcache-test.sh 2>&1); then
+            echo "$out" | grep -E "FAIL|TONG KET"
+            echo "LOI: kiem thu opcache THAT BAI"
+            FAIL=1
+          else
+            echo "opcache-test.sh: $(echo "$out" | tail -1)"
+          fi
+          if ! out=$(python3 scripts/tests/router-lite-test.py 2>&1); then
+            echo "$out" | grep -E "FAIL|TONG KET"
+            echo "LOI: kiem thu bao mat router-lite.php THAT BAI"
+            FAIL=1
+          else
+            echo "$out" | tail -1
+          fi
+
+          echo ""
+          echo "== Kiem thu JVM cua logic Kotlin thuan (MonitorLogic, BackupLogic) - HANDOFF.md muc 1az =="
+          # kotlinc ghim ban 1.9.24 (cung ban Kotlin cua du an). Tai khong duoc (mang) thi CANH BAO va bo qua, khong phai loi code.
+          if curl -fsSL --retry 3 -o /tmp/kotlinc.zip https://github.com/JetBrains/kotlin/releases/download/v1.9.24/kotlin-compiler-1.9.24.zip && unzip -q /tmp/kotlinc.zip -d /tmp; then
+            export PATH="/tmp/kotlinc/bin:$PATH"
+            for t in run-monitorlogic-test.sh run-backuplogic-test.sh run-passwordpolicy-test.sh run-updatelogic-test.sh run-updatemerge-test.sh run-datalifecycle-test.sh run-uploadlogic-test.sh run-s3sigv4-test.sh run-fatallog-test.sh run-dbcheck-test.sh run-secretcodec-test.sh run-backupdir-test.sh run-apilogic-test.sh run-urlpolicy-test.sh run-emergencyflags-test.sh run-domaindiag-test.sh run-lowpriority-test.sh run-thermalpolicy-test.sh run-applock-test.sh run-remotewipe-test.sh run-batterydrain-test.sh run-directboot-test.sh run-timezone-test.sh run-tokenage-test.sh run-domainrep-test.sh run-lantls-test.sh run-startupprogress-test.sh run-ipundo-test.sh run-admin-tests.sh run-edgeinsets-test.sh run-sectioncollapse-test.sh run-tdelogic-test.sh run-lanip-test.sh run-localalarm-test.sh run-dbrootauth-test.sh run-adminpasswordhash-test.sh; do
+              if ! out=$(sh scripts/tests/$t 2>&1); then
+                echo "$out" | grep -E "FAIL|error|TONG KET"
+                echo "LOI: kiem thu JVM $t THAT BAI"
+                FAIL=1
+              else
+                echo "$t: $(echo "$out" | tail -1)"
+              fi
+            done
+            # 1bv: S3Uploader THAT (JVM) toi may chu S3 gia - chu ky duoc kiem bang cai dat SigV4 Python doc lap (can kotlinc nen chay o day, sau khi tai kotlinc)
+            if ! out=$(python3 scripts/tests/s3-backup-test.py 2>&1); then
+              echo "$out" | grep -E "FAIL|TONG KET"
+              echo "LOI: kiem thu S3Uploader that (s3-backup-test.py voi kotlinc) THAT BAI"
+              FAIL=1
+            else
+              echo "s3-backup-test.py (co kotlinc): $(echo "$out" | tail -1)"
+            fi
+            # 1bz: bao thuc cuc bo (mat mang / may chu loi): noi day tinh + JVM that + KIEM THU DOT BIEN logic (can kotlinc nen chay o day; thieu kotlinc la LOI)
+            if ! out=$(LOCAL_ALARM_REQUIRE_KOTLIN=1 python3 scripts/tests/local-alarm-test.py 2>&1); then
+              echo "$out" | grep -E "FAIL|TONG KET"
+              echo "LOI: kiem thu local-alarm-test.py (bao thuc cuc bo, voi kotlinc + dot bien) THAT BAI"
+              FAIL=1
+            else
+              echo "local-alarm-test.py (co kotlinc): $(echo "$out" | tail -1)"
+            fi
+            # 1cb: "khach co vao duoc website khong" (trang chu that, ty le 5xx/429 khach that, chung chi TLS LAN, bao tri bi quen, Egress Guard) + ve sinh thiet bi:
+            # noi day tinh + nginx THAT (tham do khong vao nhat ky, yeu cau gia UA van vao) + JVM that voi chung chi openssl that + KIEM THU DOT BIEN (can kotlinc, openssl, nginx; thieu la LOI)
+            if ! out=$(REACH_REQUIRE_KOTLIN=1 REACH_REQUIRE_NGINX=1 python3 scripts/tests/reachability-test.py 2>&1); then
+              echo "$out" | grep -E "FAIL|TONG KET"
+              echo "LOI: kiem thu reachability-test.py (khach vao duoc website + ve sinh thiet bi, voi kotlinc + nginx + dot bien) THAT BAI"
+              FAIL=1
+            else
+              echo "reachability-test.py (co kotlinc): $(echo "$out" | tail -1)"
+            fi
+          else
+            echo "::warning::Khong tai duoc kotlinc - BO QUA kiem thu JVM Kotlin (khong phai loi code)"
+          fi
+
+          if [ "$FAIL" -ne 0 ]; then
+            echo ""
+            echo "=== CO LOI CU PHAP O TREN - dung build som, xem chi tiet phia tren ==="
+            exit 1
+          fi
+          echo ""
+          echo "=== Tat ca kiem tra cu phap deu PASS ==="
+
       - name: Cai dat JDK 17
         uses: actions/setup-java@v4
         with:
@@ -54,10 +410,23 @@ jobs:
           java-version: '17'
 
       - name: Cai dat Android SDK
+        # KHONG dung android-actions/setup-android nua: README chinh thuc cua
+        # chinh action nay ghi ro no LUON "Installing tools and platform-tools"
+        # nhu 1 buoc CO DINH ben trong - khong phu thuoc vao input "packages:"
+        # (da tung thu sua bang packages: 'platform-tools' truoc do, nhung
+        # nhieu bao cao cung ngay 2026-09-15 cho thay ngay ca ban v4.0.1 moi
+        # nhat van gay vi buoc cai "tools" co dinh nay, goi SDK "tools" ma
+        # Google da go khoi kho). Thay bang dung THANG SDK co san tren chinh
+        # runner cua GitHub - theo dung huong dan chinh thuc cua GitHub
+        # (actions/runner-images issue #13469), khong con phu thuoc action
+        # ben thu 3 nao co the gay bat ngo nua.
         run: |
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           CMDLINE_BIN="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
           if [ ! -d "$CMDLINE_BIN" ]; then
+            # Du phong: neu runner nao do khong co symlink "latest" (chi co
+            # thu muc phien ban nhu "16.0"), tu tim thu muc phien ban moi
+            # nhat thay the thay vi gia dinh cung 1 duong dan co dinh.
             VERSIONED_DIR=$(find "$ANDROID_SDK_ROOT/cmdline-tools" -maxdepth 1 -type d -regex '.*/[0-9][0-9.]*' | sort -V | tail -1)
             CMDLINE_BIN="$VERSIONED_DIR/bin"
           fi
@@ -68,31 +437,102 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
+      - name: Cai Android NDK (dung gd.so toi gian bang CHINH NDK - HANDOFF.md muc 1bz, docs/GD_MIN.md)
+        # php.sh (buoc "Chuan bi runtime" ben duoi) tu dung gd.so toi gian khi thay ANDROID_NDK_HOME. Ghim phien ban NDK (r27c LTS) de dung lai duoc.
+        run: |
+          NDK_VER="27.2.12479018"
+          sdkmanager "ndk;${NDK_VER}"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${NDK_VER}" >> "$GITHUB_ENV"
+          test -d "${ANDROID_SDK_ROOT}/ndk/${NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
       - name: Cai dat Gradle (khong dung wrapper checked-in)
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
+      - name: Kiem tra site.config.json (config_version, go sai khoa, gia tri) - PDF 2 AF1/AF2, HANDOFF.md muc 1bo
+        # Chay NGAY SAU khi giai nen, TRUOC moi buoc doc cau hinh bang jq: loi cu phap/go sai ten khoa/gia tri sai
+        # duoc bao ro rang (dong, cot, goi y) thay vi lo ra o mot buoc sau voi thong bao kho hieu.
+        run: python3 scripts/tools/validate_config.py site.config.json
+
       - name: Doc site.config.json
         id: cfg
         run: |
           echo "runtime=$(jq -r '.runtime' site.config.json)" >> "$GITHUB_OUTPUT"
+          # include_32bit (HANDOFF.md muc 1br-L): khong dung `// true` cua jq vi no coi false nhu "rong" -> luon ra true.
+          echo "include_32bit=$(jq -r 'if .include_32bit == false then "false" else "true" end' site.config.json)" >> "$GITHUB_OUTPUT"
+          # De xuat DeepSeek muc L3 (xem HANDOFF.md muc 10 + muc 1at) - chuoi
+          # ngay THAT (khong phai suy doan) de lam cache key xoay vong moi
+          # ngay - dam bao cache KHONG bao gio cu vinh vien (goi Termux moi
+          # luon duoc phat hien trong vong toi da 1 ngay), nhung van tai su
+          # dung duoc giua nhieu lan chay CI trong CUNG 1 ngay.
+          echo "cache_date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache goi Termux (arm64) - de xuat DeepSeek muc L3
+        uses: actions/cache@v4
+        with:
+          path: /tmp/termux-work-arm64
+          # restore-keys: neu khong co cache DUNG NGAY hom nay, van lay tam
+          # cache GAN NHAT (co the hom qua) lam diem khoi dau - van nhanh
+          # hon tai lai tu dau, "Packages.gz" rieng (file nho, luon tai moi -
+          # xem termux_fetch.sh) se tu phat hien goi nao THAT SU can tai lai.
+          key: termux-pkgs-arm64-${{ steps.cfg.outputs.cache_date }}
+          restore-keys: termux-pkgs-arm64-
 
       - name: Chuan bi runtime + website (${{ steps.cfg.outputs.runtime }}) - arm64
+        env:
+          TERMUX_WORK: /tmp/termux-work-arm64
+          GD_MIN_REQUIRED: '1'   # thieu gd.so toi gian (NDK/header/nguon) la LOI build, khong im lang mat GD (docs/GD_MIN.md)
+          SANDBOX_REQUIRED: '1'   # thieu libwppsandbox.so / libwppnodump.so (co lap tien trinh web, docs/SANDBOX.md) la LOI build
+          EGRESS_REQUIRED: '1'   # thieu libwppegress.so (lop chan ket noi ra, docs/EGRESS_GUARD.md) la LOI build; GD_MIN_FREETYPE mac dinh 1 (FreeType toi gian, docs/GD_MIN.md)
         run: |
           chmod +x scripts/runtimes/*.sh scripts/lib/*.sh scripts/prepare_cloudflared.sh
           RUNTIME="${{ steps.cfg.outputs.runtime }}"
           bash "scripts/runtimes/${RUNTIME}.sh" aarch64 ./runtime-out-arm64
+          # runtime ung dung (Node/Python) cho website PHU: chi khi site.config.json co "site_runtimes" va runtime chinh la php (docs/MULTISITE.md, HANDOFF.md muc 1cg)
+          SITE_RT="$(jq -r '(.site_runtimes // []) | join(" ")' site.config.json)"
+          if [ "$RUNTIME" = "php" ] && [ -n "$SITE_RT" ]; then bash scripts/runtimes/site_runtimes.sh aarch64 ./runtime-out-arm64 "$SITE_RT"; fi
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
           cp ./runtime-out-arm64/*.so app/src/main/jniLibs/arm64-v8a/
           cp ./runtime-out-arm64/www.zip app/src/main/assets/www.zip
           cp ./runtime-out-arm64/runtime.json app/src/main/assets/runtime.json
 
+      - name: Kiem tra lech phien ban goi Termux (HANDOFF.md muc 1ay - thay the cho "ghim phien ban")
+        env:
+          ALLOW_TERMUX_DRIFT: ${{ vars.ALLOW_TERMUX_DRIFT || '' }}
+        run: |
+          M=$(ls /tmp/termux-work-arm64/termux-manifest-*.tsv 2>/dev/null || true)
+          if [ -z "$M" ]; then echo "(runtime nay khong tai goi Termux - bo qua)"; exit 0; fi
+          # Kho Termux chi giu ban MOI NHAT nen khong the ghim. Bao LOI neu major.minor cua php/php-fpm/mariadb/nginx doi
+          # so voi termux-packages.lock (can test lai roi cap nhat tep khoa, hoac dat bien kho ALLOW_TERMUX_DRIFT=1).
+          python3 scripts/lib/termux_lock.py check $M termux-packages.lock
+
+      - name: Luu manifest phien ban goi Termux (de tao/cap nhat termux-packages.lock sau khi da test)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: termux-manifest
+          path: /tmp/termux-work-*/termux-manifest-*.tsv
+          if-no-files-found: ignore
+
+      - name: Cache goi Termux (armv7) - de xuat DeepSeek muc L3
+        if: steps.cfg.outputs.include_32bit != 'false'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/termux-work-armv7
+          key: termux-pkgs-armv7-${{ steps.cfg.outputs.cache_date }}
+          restore-keys: termux-pkgs-armv7-
+
       - name: Chuan bi runtime cho armeabi-v7a (may cu 32-bit, khong bat buoc)
+        if: steps.cfg.outputs.include_32bit != 'false'
         continue-on-error: true
+        env:
+          TERMUX_WORK: /tmp/termux-work-armv7
         run: |
           RUNTIME="${{ steps.cfg.outputs.runtime }}"
           bash "scripts/runtimes/${RUNTIME}.sh" arm ./runtime-out-armv7
+          SITE_RT="$(jq -r '(.site_runtimes // []) | join(" ")' site.config.json)"
+          if [ "$RUNTIME" = "php" ] && [ -n "$SITE_RT" ]; then bash scripts/runtimes/site_runtimes.sh arm ./runtime-out-armv7 "$SITE_RT"; fi
           mkdir -p app/src/main/jniLibs/armeabi-v7a
           cp ./runtime-out-armv7/*.so app/src/main/jniLibs/armeabi-v7a/
 
@@ -102,16 +542,428 @@ jobs:
           cp ./cfd-out-arm64/libcfd.so app/src/main/jniLibs/arm64-v8a/
 
       - name: Tai cloudflared cho armeabi-v7a (khong bat buoc)
+        if: steps.cfg.outputs.include_32bit != 'false'
         continue-on-error: true
         run: |
           bash scripts/prepare_cloudflared.sh arm ./cfd-out-armv7
           cp ./cfd-out-armv7/libcfd.so app/src/main/jniLibs/armeabi-v7a/
 
+      - name: Doi chieu bo thu vien 32-bit voi 64-bit (HANDOFF.md muc 1br-L) - thieu mot cai thi BO HAN ban 32-bit
+        # Hai buoc 32-bit o tren la "khong bat buoc" (continue-on-error) nen co the do dang, de lai thu muc armeabi-v7a thieu tep.
+        # Neu cu dong goi nhu vay, may ARM 32-bit se cai duoc nhung hong luc chay (khong co php-fpm/nginx/...), con nguoi dung thi tuong
+        # APK dung cho moi may. Quy tac: ban 32-bit phai co DUNG CUNG tap ten tep .so voi ban 64-bit, neu khong thi bo ca thu muc
+        # armeabi-v7a (APK chi con arm64 va BAO RO bang canh bao) - tot hon la mot ban 32-bit am tham hong.
+        if: steps.cfg.outputs.include_32bit != 'false'
+        run: |
+          A64=app/src/main/jniLibs/arm64-v8a
+          A32=app/src/main/jniLibs/armeabi-v7a
+          : > /tmp/abi-diff.txt   # xoa ket qua cu; neu khong co thu muc 32-bit thi de trong
+          if [ -d "$A32" ] && diff <(cd "$A64" && ls | sort) <(cd "$A32" && ls | sort) > /tmp/abi-diff.txt; then
+            echo "Ban 32-bit day du: $(ls "$A32" | wc -l) tep .so, trung ten voi ban 64-bit."
+          else
+            echo "::warning::Bo thu vien armeabi-v7a (32-bit) KHONG day du hoac khong co - BO thu muc nay, APK chi con arm64-v8a (may ARM 32-bit se khong cai duoc). Chi tiet khac biet o duoi."
+            cat /tmp/abi-diff.txt 2>/dev/null || true
+            rm -rf "$A32"
+          fi
+
+      - name: Luu manifest DAU VAO cua lan build nay (sha256 tung tep) - L5, HANDOFF.md muc 1az
+        # APK KHONG the tai lap tung byte giua 2 lan build: nhieu dau vao la "ban moi nhat" (goi Termux, cloudflared, Adminer,
+        # Tiny File Manager, WP-CLI, WordPress) va muoi WordPress duoc sinh NGAU NHIEN moi lan build. Manifest nay cho biet
+        # CHINH XAC tep nao doi giua 2 lan build (so sanh sha256) thay vi doan.
+        if: always()
+        run: |
+          {
+            echo "# Dau vao cua lan build nay. So sanh voi lan khac: tep nao doi sha256 thi dau vao do dang 'troi' (chua ghim)."
+            echo "# commit: ${GITHUB_SHA:-?}"
+            echo "# java: $(java -version 2>&1 | head -1)"
+            echo "# gradle: $(gradle --version 2>/dev/null | grep -m1 '^Gradle' || echo '?')"
+            find app/src/main/jniLibs app/src/main/assets -type f 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum
+            echo ""
+            echo "# Xac minh toan ven tai file (nhan<TAB>trang thai<TAB>thuat toan<TAB>hash<TAB>nguon). Trang thai: OK | UNVERIFIED | RECORDED"
+            echo "# UNVERIFIED = nha phat hanh khong cong bo hash / khong doc duoc; RECORDED = chi ghi nhan (plugin WordPress.org)."
+            if [ -f "$VERIFY_REPORT" ]; then LC_ALL=C sort -u "$VERIFY_REPORT"; else echo "(khong co bao cao)"; fi
+            if [ -f "$VERIFY_REPORT" ] && grep -q "	UNVERIFIED	" "$VERIFY_REPORT"; then
+              echo "::warning::Co file tai ve CHUA duoc xac minh toan ven (UNVERIFIED) - xem artifact build-inputs"
+            fi
+          } > build-inputs.txt
+          cat build-inputs.txt
+
+      - name: Upload manifest dau vao
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-inputs
+          path: build-inputs.txt
+          if-no-files-found: ignore
+
+      - name: Tao SBOM CycloneDX (PDF 2 muc L5 - HANDOFF.md muc 1bk)
+        # Liet ke thu vien Gradle + goi Termux (kem sha256) + Adminer/Tiny File Manager (da ghim) + tep tai ve da xac minh.
+        # KHONG chan build neu loi (chi canh bao): SBOM la tai lieu, khong phai dieu kien chay cua APK.
+        if: always()
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) SBOM_VER="${GITHUB_REF_NAME#v}" ;;
+            *) SBOM_VER="0.1.0+${GITHUB_SHA:0:7}" ;;
+          esac
+          python3 scripts/tools/make_sbom.py --version "$SBOM_VER" \
+            --termux /tmp/termux-work-*/termux-manifest-*.tsv --verify "${VERIFY_REPORT:-/nonexistent}" \
+            --out sbom.cdx.json || echo "::warning::Khong tao duoc SBOM"
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          if-no-files-found: ignore
+
+      - name: Ghi ten repo cho nut "Kiem tra ban moi" trong app (HANDOFF.md muc 1bg)
+        # App doc assets/update-repo.txt de biet hoi GitHub o dau - nguoi dung khong phai cau hinh gi.
+        run: |
+          mkdir -p app/src/main/assets
+          printf '%s' "$GITHUB_REPOSITORY" > app/src/main/assets/update-repo.txt
+
       - name: Build APK (debug, chua ky - de cai thu / test)
-        run: gradle assembleDebug --stacktrace
+        # Build theo tag vX.Y.Z: versionName = X.Y.Z de app so sanh duoc voi ban phat hanh moi nhat. Build thuong: giu 0.1.0.
+        run: |
+          VN=""
+          case "$GITHUB_REF" in
+            refs/tags/v*) VN="-PappVersionName=${GITHUB_REF_NAME#v}" ;;
+          esac
+          gradle assembleDebug --stacktrace $VN
+
+      - name: Kiem tra kich thuoc APK (de xuat DeepSeek muc L4)
+        # Da gap van de APK phinh to bat thuong TRUOC DAY (xem HANDOFF.md
+        # muc 1m/1v - tu 94MB len 161MB chi sau 1 lan sua, gay loi cai dat
+        # "Ung dung chua duoc cai dat") - buoc nay BAO SOM (canh bao trong
+        # log build, KHONG lam fail build - 1 APK to hon nguong khong dong
+        # nghia build sai, co the chi la THEM tinh nang that su can nhieu
+        # dung luong hon) neu kich thuoc vuot qua nguong, thay vi phai tu
+        # nguoi dung bao cao "cai khong duoc" sau khi da phat hanh.
+        run: |
+          echo "=== Kich thuoc APK sinh ra (chi con 1 file) ==="
+          BUDGET_MB=150
+          OVER=0
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            [ -f "$apk" ] || continue
+            SIZE_BYTES=$(stat -c%s "$apk")
+            SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
+            echo "$(basename "$apk"): ${SIZE_MB}MB"
+            if [ "$SIZE_MB" -gt "$BUDGET_MB" ]; then
+              echo "  !!! CANH BAO: vuot nguong ${BUDGET_MB}MB (xem HANDOFF.md muc 1m/1v ve su co tung xay ra that)"
+              OVER=1
+            fi
+          done
+          if [ "$OVER" -eq 1 ]; then
+            echo "::warning::Co APK vuot nguong ${BUDGET_MB}MB - xem log o tren, kiem tra lai truoc khi phat hanh (khong lam fail build tu dong, chi canh bao)"
+          fi
+
+      - name: Bao cao THANH PHAN APK (cai gi nang, cai gi lap lai) - HANDOFF.md muc 1br-H
+        # Chi doc, khong lam fail build. Ket qua nam o log buoc nay va o tab "Summary" cua lan chay. Hoi "tai sao APK nang": doc muc "LAP GIUA CAC APK" va "LAP LAI trong APK".
+        continue-on-error: true
+        run: |
+          python3 scripts/tools/apk_size_report.py --top 12 --estimate app/build/outputs/apk/debug/*.apk | tee apk-size-report.txt
+          { echo '### Thanh phan APK'; echo '```'; cat apk-size-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Kiem tra "khong co thu vien trung lap" trong APK duy nhat - HANDOFF.md muc 1br-L
+        # Yeu cau cua chu du an khi gop 3 APK thanh 1: gop lai nhung KHONG de cung mot thu vien nam hai lan trong file. Buoc nay do
+        # tren APK THAT: cung noi dung (>= 4 KB) duoi >= 2 ten trong lib/ (ke ca chep nham bo 64-bit sang thu muc 32-bit) -> canh bao do.
+        # Chi canh bao, khong lam hong build (cung tinh than voi nguong dung luong): chua tung do tren APK that cua du an nay.
+        continue-on-error: true
+        run: |
+          set +e
+          python3 scripts/tools/apk_size_report.py --check-lib-dup --top 0 app/build/outputs/apk/debug/*.apk | tee apk-libdup-report.txt | grep -A12 "KIEM TRA TRUNG LAP"
+          RC=${PIPESTATUS[0]}
+          N=$(ls app/build/outputs/apk/debug/*.apk | wc -l)
+          if [ "$N" -ne 1 ]; then echo "::warning::Ky vong DUNG 1 file .apk nhung co $N file - kiem tra lai app/build.gradle.kts (khong duoc co lai splits.abi)"; fi
+          if [ "$RC" -ne 0 ]; then echo "::warning::APK co thu vien native bi luu trung lap - xem apk-libdup-report.txt / buoc 'Bao cao THANH PHAN APK'"; fi
+          { echo '### Kiem tra trung lap thu vien'; echo '```'; grep -A12 "KIEM TRA TRUNG LAP" apk-libdup-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: wp-pocket-server-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      # Chi con MOT file .apk (app-debug.apk): chua ca arm64-v8a lan armeabi-v7a (neu include_32bit=true), moi dien thoai tu chon dung
+      # ban. Truoc day co 3 file (arm64 / armeabi-v7a / universal) va "universal" lap lai y het hai file kia -> nang va kho chon (HANDOFF.md muc 1br-L).
+
+      # ---- BAN PHAT HANH KY BANG KHOA RIENG CUA CHU SO HUU (HANDOFF.md muc 1br-H, docs/RELEASE_SIGNING.md) ----
+      # Ban debug o tren ky bang app/debug.keystore - khoa CONG KHAI trong repo (mat khau "android"), AI CUNG ky gia duoc APK "cung chu ky" de
+      # cai de len ban dang cai. Voi app giu du lieu website/co so du lieu cua nguoi dung, ban PHAT HANH phai ky bang khoa chi chu so huu co.
+      # Khoa nam trong 4 secret cua repo (RELEASE_KEYSTORE_B64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD);
+      # khong co secret => buoc nay bi bo qua (build debug van chay binh thuong) va job release se TU CHOI phat hanh.
+      - name: Build APK PHAT HANH ky bang khoa rieng (chi khi co secret khoa)
+        id: relsign
+        if: ${{ env.HAS_RELEASE_KEY == 'true' }}
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          # Tuy chon: dat bien repo (Settings > Variables) RELEASE_CERT_SHA256 = dau van tay in ra luc tao khoa; neu co, CI TU CHOI APK ky bang chung chi khac
+          # (phat hien secret bi thay bang khoa khac). Khong phai bi mat nen la bien chu khong phai secret.
+          EXPECT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
+        run: |
+          set -eu
+          umask 077
+          KS="$RUNNER_TEMP/release.jks"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > "$KS"
+          export RELEASE_KEYSTORE_FILE="$KS"
+          VN=""
+          case "$GITHUB_REF" in
+            refs/tags/v*) VN="-PappVersionName=${GITHUB_REF_NAME#v}" ;;
+          esac
+          gradle assembleRelease --stacktrace $VN
+          ls -l app/build/outputs/apk/release/
+          # Khong co chu ky v2/v3, chu ky khac nhau giua cac APK, hoac TRUNG khoa debug cong khai => dung (secret sai/thieu gia tri that)
+          EXP=""
+          [ -n "$EXPECT_SHA256" ] && EXP="--expect-sha256 $EXPECT_SHA256"
+          python3 scripts/tools/apk_signer_check.py $EXP app/build/outputs/apk/release/*.apk | tee apk-signer-report.txt
+          { echo '### Chu ky ban phat hanh'; echo '```'; cat apk-signer-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Xoa tep khoa phat hanh khoi may chay CI
+        if: ${{ always() && env.HAS_RELEASE_KEY == 'true' }}
+        run: |
+          shred -u "$RUNNER_TEMP/release.jks" 2>/dev/null || rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Upload APK phat hanh (da ky, da kiem chu ky)
+        if: ${{ steps.relsign.outputs.signed == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: wp-pocket-server-release-apk
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: "[Tuy chon] Gradle/AGP co tat dinh khong? Build lan 2 voi CUNG dau vao va so sanh (L5)"
+        # Chi chay khi bam 'Run workflow' va tich check_reproducible. KHONG lam fail build: chi bao ket qua. Dau vao (cac tep da
+        # chuan bi o tren) giu NGUYEN giua 2 lan nen khac biet (neu co) la do Gradle/AGP/ky, khong phai do tai ve ban moi.
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.check_reproducible }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          rm -rf /tmp/repro1 && mkdir -p /tmp/repro1 && cp app/build/outputs/apk/debug/*.apk /tmp/repro1/
+          gradle clean assembleDebug --stacktrace
+          DIFF=0
+          for a in /tmp/repro1/*.apk; do
+            b="app/build/outputs/apk/debug/$(basename "$a")"
+            if cmp -s "$a" "$b"; then
+              echo "GIONG TUNG BYTE: $(basename "$a")"
+            else
+              echo "KHAC: $(basename "$a")"; DIFF=1
+              echo "--- muc co CRC khac nhau (unzip -v) ---"
+              diff <(unzip -v "$a" | awk '{print $7, $8}' | sort) <(unzip -v "$b" | awk '{print $7, $8}' | sort) | head -30 || true
+            fi
+          done
+          if [ "$DIFF" -ne 0 ]; then
+            echo "::warning::Build lan 2 voi CUNG dau vao cho APK KHAC lan 1 - Gradle/AGP (hoac chu ky debug) khong tat dinh, xem log"
+          else
+            echo "Gradle/AGP tat dinh voi cung dau vao (APK giong tung byte)."
+          fi
+
+  # De xuat DeepSeek muc M2 (xem HANDOFF.md muc 10 + muc 1at) - "End-to-end
+  # test tren emulator (co san tren GitHub Actions), bat loi runtime truoc
+  # khi nguoi dung cai".
+  #
+  # GIOI HAN THAT, da tra cuu ky truoc khi viet (khong phai doan): dung
+  # emulator kien truc x86_64 (duong duy nhat co KVM tang toc phan cung ON
+  # DINH, da duoc nhieu du an lon dung that - xem README cua chinh
+  # reactivecircus/android-emulator-runner) - NHUNG binary native cua du an
+  # nay (php/nginx/mariadb, xem php.sh) CHI build cho aarch64/arm (Termux
+  # KHONG co ban x86_64 on dinh de kiem chung duoc tu moi truong soan file
+  # nay). Nghia la: emulator nay se KHONG the KHOI DONG DUOC web server that
+  # (thieu .so dung kien truc) - CHI kiem tra duoc "app co cai dat duoc,
+  # MainActivity co mo len khong crash khong" (loi Manifest, loi resource,
+  # loi Kotlin runtime co ban trong UI), KHONG PHAI e2e day du nhu dinh
+  # nghia goc cua PDF. Co 1 huong khac (emulator kien truc arm64-v8a THAT
+  # tren runner GitHub "ubuntu-24.04-arm" - co that, GA tu dau 2026) co the
+  # chay duoc ca web server that, nhung CHUA du bang chung xac nhan (chua ro
+  # binary "emulator" cua Google co ban build cho host Linux/arm64 hay
+  # khong, "/dev/kvm" co mo tren runner do hay khong) - ghi lai o day nhu 1
+  # huong cai thien trong tuong lai, KHONG tu claim da lam duoc khi chua
+  # kiem chung that.
+  # PDF 2 muc L8 (HANDOFF.md muc 1bl): ma tran API. 29 la cau hinh DA CHAY on (giu nguyen, co the lam do build); 26 (= minSdk) va 34
+  # (= targetSdk) la MOI va chua tung chay tren CI => "experimental": loi cua chung hien o log nhung KHONG lam do ca workflow.
+  # Khi thay ca hai xanh on dinh, bo co experimental. (Anh he thong API 34 dung google_apis vi anh "default" cho API nay khong chac co.)
+  emulator-smoke-test:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api-level: 29
+            target: default
+            experimental: false
+          - api-level: 26
+            target: default
+            experimental: true
+          - api-level: 34
+            target: google_apis
+            experimental: true
+    steps:
+      # HANDOFF.md muc 1bv (PDF #3 A.8/A.15): can ma nguon de chay scripts/tools/emulator_layout_check.py (smoke + bo cuc nhieu kich thuoc/huong/co chu).
+      - name: Lay ma nguon
+        uses: actions/checkout@v4
+
+      - name: Tai APK vua build
+        uses: actions/download-artifact@v4
+        with:
+          name: wp-pocket-server-debug-apk
+          path: ./apk-download
+
+      - name: Chon APK (dat APK_PATH cho buoc emulator)
+        run: |
+          APK=$(find ./apk-download -iname '*.apk' | head -n1)
+          test -n "$APK" || { echo "::error::Khong thay APK trong ./apk-download"; exit 1; }
+          echo "Cai dat: $APK"
+          echo "APK_PATH=$PWD/${APK#./}" >> "$GITHUB_ENV"
+
+      - name: Bat KVM (tang toc phan cung cho emulator x86_64)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # LUU Y QUAN TRONG: android-emulator-runner tach `script` thanh TUNG DONG va chay moi dong bang `sh -c` RIENG (src/script-parser.ts, main.ts),
+      # nen KHONG viet khoi `if`/`&& { ... }` nhieu dong o day (khoi cu nhu vay loi cu phap ngay dong dau). Toan bo logic nam trong script Python
+      # (smoke: cai + mo MainActivity + khong FATAL EXCEPTION/ANR + tien trinh song; roi 10 kich ban bo cuc: xoay ngang, may nho, chu 2x, tablet, may gap,
+      # ChromeOS/DeX 1200dp, chia doi man hinh) va luon tra man hinh/xoay/co chu ve mac dinh. Mac dinh bo cuc loi chi ::warning:: (ma chua tung chay tren
+      # emulator that); dat bien repo EMULATOR_LAYOUT_STRICT=1 de loi bo cuc lam do job. Smoke (cai/mo/crash) luon la loi cung.
+      - name: Smoke + bo cuc tren emulator x86_64 API ${{ matrix.api-level }} (KHONG bam "Bat server")
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          disable-animations: true
+          script: python3 scripts/tools/emulator_layout_check.py --apk "$APK_PATH" --out emulator-layout-report ${{ vars.EMULATOR_LAYOUT_STRICT == '1' && '--strict-targets' || '--soft' }}
+
+      - name: Tai bao cao bo cuc (anh chup + cay giao dien)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-layout-report-api${{ matrix.api-level }}
+          path: emulator-layout-report/
+          if-no-files-found: ignore
+
+  # Phat hanh (HANDOFF.md muc 1bg, 1br-H): CHI chay khi day tag vX.Y.Z (vd: git tag v0.2.0 && git push origin v0.2.0). Build thuong tren main
+  # khong tao Release. Release chi dung APK da ky bang KHOA RIENG cua chu so huu (docs/RELEASE_SIGNING.md). Thieu khoa => TU CHOI (khong am tham
+  # phat hanh ban ky bang khoa debug cong khai). Chu so huu chap nhan ban debug-ky (VD: lan phat hanh dau, chua ke kip tao khoa) bang cach dat
+  # bien repo ALLOW_DEBUG_SIGNED_RELEASE=1 - khi do Release van duoc tao nhung co canh bao.
+  # Nut "Kiem tra ban moi" trong app doc Release moi nhat (khong tinh Release danh dau pre-release/draft).
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Chon APK de phat hanh (TU CHOI neu chua ky bang khoa rieng)
+        id: pick
+        env:
+          SIGNED: ${{ needs.build.outputs.release_signed }}
+          ALLOW_DEBUG_SIGNED_RELEASE: ${{ vars.ALLOW_DEBUG_SIGNED_RELEASE }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            echo "artifact=wp-pocket-server-release-apk" >> "$GITHUB_OUTPUT"
+          elif [ "$ALLOW_DEBUG_SIGNED_RELEASE" = "1" ]; then
+            echo "::warning::PHAT HANH BAN KY BANG KHOA DEBUG CONG KHAI (ALLOW_DEBUG_SIGNED_RELEASE=1). Ai cung ky gia duoc APK cai de len ban nay - chi dung tam thoi. Tao khoa rieng: docs/RELEASE_SIGNING.md"
+            echo "artifact=wp-pocket-server-debug-apk" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Khong co APK ky bang khoa rieng nen KHONG phat hanh. Tao khoa theo docs/RELEASE_SIGNING.md va them 4 secret RELEASE_KEYSTORE_B64 / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD (hoac tam thoi dat bien repo ALLOW_DEBUG_SIGNED_RELEASE=1 de phat hanh ban debug-ky)."
+            exit 1
+          fi
+
+      - name: Tai APK vua build
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.pick.outputs.artifact }}
+          path: ./apk-download
+
+      - name: Tai SBOM (neu co)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: ./apk-download
+
+      - name: Tao GitHub Release (APK + SHA256SUMS + SBOM)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd apk-download
+          sha256sum ./*.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          # Tag co dau "-" (vd v0.3.0-beta1) => pre-release: chi nguoi bat "Nhan ca ban thu nghiem" trong app thay; nut mac dinh chi doc ban on dinh.
+          PRE=""
+          case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease" ;; esac
+          SBOM=""; [ -f ./sbom.cdx.json ] && SBOM="./sbom.cdx.json"
+          gh release create "$GITHUB_REF_NAME" ./*.apk ./SHA256SUMS.txt $SBOM \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes $PRE
+
+  # Kiem tra DONG GOI that cua node/python/static tren goi Termux that (HANDOFF.md muc 1bi): chay NGUYEN scripts/runtimes/*.sh voi mang, roi
+  # check-runtime-closure.py doc DT_NEEDED cua MOI ELF trong runtime-out de xac nhan moi thu vien deu co mat (truc tiep hoac qua soname-map)
+  # - phat hien loi "library libz.so.1 not found" NGAY O CI thay vi tren dien thoai. continue-on-error: day la duong dong goi MOI chua tung
+  # chay tren thiet bi that, nen cho den khi duoc xac nhan, job nay chi BAO (dau X o job) chu khong chan APK/Release.
+  runtime-packaging:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: node-direct,   runtime: node,   cfg: '{"front_proxy": false, "entry": "server.js"}' }
+          - { name: node-front,    runtime: node,   cfg: '{"front_proxy": true, "entry": "server.js"}' }
+          - { name: python-direct, runtime: python, cfg: '{"front_proxy": false}' }
+          - { name: python-front,  runtime: python, cfg: '{"front_proxy": true, "entry": "app.py"}' }
+          - { name: static-nginx,  runtime: static, cfg: '{"docroot": "dist"}' }
+          - { name: static-php,    runtime: static, cfg: '{"front_proxy": false}' }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Giai nen ma nguon tu file zip o goc repo (cung cach job build)
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -iname "*.zip" | head -1)
+          [ -n "$ZIP_FILE" ] || { echo "LOI: khong thay file .zip o goc repo" >&2; exit 1; }
+          EXTRACT_DIR="$RUNNER_TEMP/source-extracted"; rm -rf "$EXTRACT_DIR"; mkdir -p "$EXTRACT_DIR"
+          unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
+          ENTRIES=$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1)
+          if [ "$(printf '%s\n' "$ENTRIES" | grep -c .)" -eq 1 ] && [ -d "$ENTRIES" ]; then SRC_DIR="$ENTRIES"; else SRC_DIR="$EXTRACT_DIR"; fi
+          cp -a "$SRC_DIR"/. .
+
+      - name: Cai cong cu
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq jq unzip
+
+      - name: Dung site mau + site.config.json cho ${{ matrix.name }}
+        run: |
+          mkdir -p site/dist
+          printf 'console.log("ok");\n' > site/server.js
+          printf 'print("ok")\n' > site/app.py
+          echo '<h1>ok</h1>' > site/index.html; echo '<h1>ok</h1>' > site/dist/index.html
+          echo '${{ matrix.cfg }}' | jq --arg rt '${{ matrix.runtime }}' \
+            '. + {runtime: $rt, port: 8080, install_deps: false, site_source: {type: "local", path: "site"}}' > site.config.json
+          cat site.config.json
+
+      - name: Chay scripts/runtimes/${{ matrix.runtime }}.sh (mang that - tai goi Termux)
+        run: bash scripts/runtimes/${{ matrix.runtime }}.sh aarch64 runtime-out
+
+      - name: Kiem tra do du thu vien (DT_NEEDED) tren ELF that
+        run: |
+          ls -la runtime-out
+          unzip -p runtime-out/www.zip _supervisor/soname-map.txt > runtime-out/soname-map.txt
+          echo "soname-map: $(wc -l < runtime-out/soname-map.txt) dong"
+          python3 scripts/tools/check-runtime-closure.py runtime-out runtime-out/soname-map.txt
+          # moi file .so phai bat dau "lib" (jniLibs chi nhan lib*.so)
+          if ls runtime-out | grep '\.so$' | grep -v '^lib'; then echo "LOI: co file .so khong bat dau lib" >&2; exit 1; fi
+          echo "== kich thuoc =="; du -sh runtime-out; ls -la runtime-out/www.zip
+
+      - name: Kiem tra rieng cho python (thu vien chuan + module mo rong)
+        if: matrix.runtime == 'python'
+        run: |
+          unzip -l runtime-out/www.zip | grep -E '_supervisor/pyhome/lib/python3\.[0-9]+/os\.py' || { echo "LOI: thieu stdlib python (os.py) trong www.zip" >&2; exit 1; }
+          ls runtime-out | grep -c '^libpydyn_' | xargs -I{} echo "module mo rong libpydyn_*: {}"
+          [ "$(ls runtime-out | grep -c '^libpydyn_')" -gt 0 ] || { echo "LOI: khong co module lib-dynload nao duoc dong goi" >&2; exit 1; }
