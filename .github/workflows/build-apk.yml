@@ -97,6 +97,9 @@ jobs:
         # THAT (cu phap sai) - canh bao shellcheck muc "warning" chi IN RA
         # de tham khao, KHONG lam fail (nhieu canh bao muc do nay la co chu
         # y, da ghi chu thich rieng trong code, xem HANDOFF.md).
+        env:
+          TDE_REAL_STRICT: ${{ vars.TDE_REAL_STRICT || '0' }}
+          SECURITY_REAL_STRICT: ${{ vars.SECURITY_REAL_STRICT || '0' }}
         run: |
           set -uo pipefail
           # Ghi lai toan bo dau ra cua buoc nay de CUOI buoc in TOM TAT cac dong "LOI" (kem ::error:: => hien o trang Summary, doc duoc tren dien thoai
@@ -184,43 +187,9 @@ jobs:
 
           echo ""
           echo "== nginx -t + php-fpm -t voi placeholder gia (giong start-lamp.sh se thay luc chay that) =="
-          WORK="$RUNNER_TEMP/nginx-lint-check"
-          rm -rf "$WORK"; mkdir -p "$WORK"
-          # Render DUNG nhu start-lamp.sh: danh sach placeholder trich thang tu cac lenh `sed` trong start-lamp.sh + tao ban-list.conf / threat-feed.conf
-          # rong (nginx KHONG khoi dong neu thieu - start-lamp.sh cung tao). Truoc day o day co vai lenh sed viet tay, lech khi start-lamp.sh them placeholder
-          # va CI #83 do o `nginx -t` (HANDOFF.md muc 1cm). Xem scripts/tools/render-lint-configs.py + scripts/tests/ci-lint-render-test.py.
-          if ! out=$(python3 scripts/tools/render-lint-configs.py "$WORK" 2>&1); then
-            echo "LOI render cau hinh lint:"
-            echo "$out"
+          # Tach ra tep rieng (HANDOFF.md muc 1cn): mot run co bieu thuc (dau $ + 2 ngoac nhon) dai > 21000 ky tu lam GitHub tu choi ca workflow (CI #93, Startup failure).
+          if ! bash scripts/tools/ci-lint-nginx-fpm.sh "$RUNNER_TEMP/nginx-lint-check"; then
             FAIL=1
-          else
-            echo "$out"
-          fi
-          if ! out=$(nginx -t -c "$WORK/nginx.conf" 2>&1); then
-            echo "LOI CU PHAP NGINX:"
-            echo "$out"
-            FAIL=1
-          else
-            echo "nginx -t: OK"
-          fi
-
-          # Goi ten binary CU THE (vd "php-fpm8.3") - goi PHP tren Ubuntu
-          # KHONG tao san symlink dung "php-fpm" (da tu kiem chung that, khac
-          # voi "php" - co symlink chung). Tim DONG (khong hardcode so ban)
-          # de khong hong khi ubuntu-latest doi ban PHP mac dinh sau nay.
-          PHP_FPM_BIN=$(command -v php-fpm || find /usr/sbin /usr/bin -maxdepth 1 -name 'php-fpm*' 2>/dev/null | head -n1)
-          if [ -z "$PHP_FPM_BIN" ]; then
-            echo "LOI: khong tim thay binary php-fpm nao sau khi cai dat goi php-fpm"
-            FAIL=1
-          # "-R": cho phep kiem tra du la dang chay quyen root (dung tren CI
-          # runner) - CHI anh huong ban than lenh -t nay, KHONG anh huong may
-          # Android that (luon chay non-root, xem HANDOFF.md muc 7).
-          elif ! out=$(sudo "$PHP_FPM_BIN" -t -R -y "$WORK/php-fpm.conf" -c /dev/null 2>&1); then
-            echo "LOI CU PHAP PHP-FPM:"
-            echo "$out"
-            FAIL=1
-          else
-            echo "php-fpm -t: OK (dung binary $PHP_FPM_BIN)"
           fi
 
           echo ""
@@ -323,7 +292,7 @@ jobs:
           for t in mariadb-tde-test.py tde-lifecycle-test.py tde-keystore-test.py wake-mariadb-test.py tde-decrypt-test.py mariadb-relaxed-sleep-real-test.py; do
             if ! out=$(MARIADB_SYSTEM=1 TDE_REQUIRE=1 WAKE_REQUIRE=1 TDE_RECOVERY_REQUIRE=1 MARIADB_REAL_REQUIRE=1 python3 scripts/tests/$t 2>&1); then
               echo "$out" | grep -E "FAIL|TONG KET|BO QUA" | head -20
-              if [ "${{ vars.TDE_REAL_STRICT || '0' }}" = "1" ]; then
+              if [ "${TDE_REAL_STRICT:-0}" = "1" ]; then
                 echo "LOI: kiem thu ma hoa du lieu tren MariaDB that $t THAT BAI (TDE_REAL_STRICT=1)"
                 FAIL=1
               else
@@ -338,7 +307,7 @@ jobs:
           for t in security-nginx-test.py waf-headers-test.py thermal-shed-test.py csrf-origin-test.py lan-tls-test.py lan-tls-keydir-test.py wp-real-test.py wp-2fa-test.py admin-fuzz-test.py; do
             if ! out=$(FUZZ_ITERS=600 WP_REQUIRE_XML=1 python3 scripts/tests/$t 2>&1); then
               echo "$out" | grep -E "FAIL|TONG KET" | head -20
-              if [ "${{ vars.SECURITY_REAL_STRICT || '0' }}" = "1" ]; then
+              if [ "${SECURITY_REAL_STRICT:-0}" = "1" ]; then
                 echo "LOI: kiem thu bao mat tren stack that $t THAT BAI (SECURITY_REAL_STRICT=1)"
                 FAIL=1
               else
