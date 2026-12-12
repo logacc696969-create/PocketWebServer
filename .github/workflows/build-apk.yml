@@ -151,7 +151,7 @@ jobs:
           # Phan KIEM THU gom loi (FAIL=1 + TOM TAT): tat errexit. `bash -e` + `echo "$out" | grep` khong khop (traceback) tu giet buoc IM LANG (1co).
           set +e
           # show_fail "$out" [mau] [toi_da]: in dong khop + 3 dong sau (chi tiet nhieu dong, vd canh bao PHP); khong co TONG KET thi in 25 dong cuoi. Dung case, khong `| grep -q`.
-          show_fail() { printf '%s\n' "$1" | grep -E --no-group-separator -A3 "${2:-FAIL|TONG KET}" | head -"${3:-90}" || :; case "$1" in *"TONG KET"*) ;; *) echo "  (khong co dong TONG KET - 25 dong cuoi:)"; printf '%s\n' "$1" | tail -25 ;; esac; }
+          show_fail() { printf '%s\n' "$1" | python3 scripts/tools/ci-show-fail.py "${2:-FAIL|TONG KET}" "${3:-90}" || :; case "$1" in *"TONG KET"*) ;; *) echo "  (khong co dong TONG KET - 25 dong cuoi:)"; printf '%s\n' "$1" | tail -25 ;; esac; }
           as_root() { case " app-sites-real-test.py lan-tls-keydir-test.py mariadb-relaxed-sleep-real-test.py " in *" $1 "*) echo "sudo -n" ;; esac; }   # bai can root that (1co)
 
           echo ""
