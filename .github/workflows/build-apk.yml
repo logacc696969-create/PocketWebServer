@@ -146,8 +146,8 @@ jobs:
           FAIL=0
           # Phan KIEM THU gom loi (FAIL=1 + TOM TAT): tat errexit. `bash -e` + `echo "$out" | grep` khong khop (traceback) tu giet buoc IM LANG (1co).
           set +e
-          # show_fail "$out" [mau] [toi_da]: dong khop + chi tiet nhieu dong sau FAIL (ci-show-fail.py); khong co TONG KET thi 25 dong cuoi. Dung case, khong `| grep -q`.
-          show_fail() { printf '%s\n' "$1" | python3 scripts/tools/ci-show-fail.py "${2:-FAIL|TONG KET}" "${3:-90}" || :; case "$1" in *"TONG KET"*) ;; *) echo "  (khong co dong TONG KET - 25 dong cuoi:)"; printf '%s\n' "$1" | tail -25 ;; esac; }
+          # show_fail "$out" [mau] [toi_da]: dong khop + chi tiet nhieu dong sau FAIL (ci-show-fail.py); khong co TONG KET thi traceback cuoi (--crash). Dung case, khong `| grep -q`.
+          show_fail() { printf '%s\n' "$1" | python3 scripts/tools/ci-show-fail.py "${2:-FAIL|TONG KET}" "${3:-90}" || :; case "$1" in *"TONG KET"*) ;; *) echo "  (khong co dong TONG KET - bai chet, in traceback cuoi:)"; printf '%s\n' "$1" | python3 scripts/tools/ci-show-fail.py --crash || : ;; esac; }
           as_root() { case " app-sites-real-test.py lan-tls-keydir-test.py mariadb-relaxed-sleep-real-test.py " in *" $1 "*) echo "sudo -n" ;; esac; }   # bai can root that (1co)
 
           echo ""
