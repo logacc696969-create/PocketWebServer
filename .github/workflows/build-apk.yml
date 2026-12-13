@@ -110,16 +110,12 @@ jobs:
           SECURITY_REAL_STRICT: ${{ vars.SECURITY_REAL_STRICT || '0' }}
         run: |
           set -uo pipefail
-          # Ghi lai toan bo dau ra cua buoc nay de CUOI buoc in TOM TAT cac dong "LOI" (kem ::error:: => hien o trang Summary, doc duoc tren dien thoai
-          # ma khong phai cuon log dai hang nghin dong; vong 1cm).
+          # Ghi lai dau ra de CUOI buoc in TOM TAT cac dong "LOI" (::error:: => trang Summary doc duoc tren dien thoai; 1cm).
           LINT_LOG="$RUNNER_TEMP/build-step.log"; : > "$LINT_LOG"
           exec > >(tee -a "$LINT_LOG") 2>&1
           echo "== Cai cong cu kiem tra (khong anh huong may build that - chi dung de LINT) =="
           sudo apt-get update -qq
-          # php-mysql + mariadb-server + jq + unzip + apache2-utils: de cac test TICH HOP (staging voi MariaDB/WordPress that,
-          # loadtest) CHAY THAT. Truoc day thieu cac goi nay nen staging-realdb-test.py luon "bo qua" (exit 0) tren CI.
-          # php-apcu (HANDOFF.md muc 1bd): BAT BUOC cho test - san pham gai object-cache.php (APCu) len may that; truoc 1bd CI khong cai nen
-          # lop loi 'cache APCu giu du lieu CU khi WP-CLI/Adminer/khoi phuc doi DB tu ngoai' khong bao gio duoc bat.
+          # php-mysql + mariadb-server + jq + unzip + apache2-utils: de test TICH HOP (MariaDB/WordPress that, loadtest) CHAY THAT; php-apcu: bat buoc cho test object-cache (1bd).
           sudo apt-get install -y -qq php-cli php-fpm php-dev php-mysql php-sqlite3 php-mbstring php-xml php-curl php-apcu cmake nginx-light shellcheck mariadb-server mariadb-client jq unzip apache2-utils python3-opencv python3-numpy
           # python3-opencv + python3-numpy (HANDOFF.md muc 1bq): qr-code-test.py giai ma QR bang OpenCV that (goi apt cua distro, khong pip).
           # libnss3-tools (certutil) + Playwright/Chromium (HANDOFF.md muc 1by-G): lan-tls-browser-test.py mo https://<IP> bang trinh duyet THAT sau khi cai CA vao kho NSS.
@@ -150,7 +146,7 @@ jobs:
           FAIL=0
           # Phan KIEM THU gom loi (FAIL=1 + TOM TAT): tat errexit. `bash -e` + `echo "$out" | grep` khong khop (traceback) tu giet buoc IM LANG (1co).
           set +e
-          # show_fail "$out" [mau] [toi_da]: in dong khop + 3 dong sau (chi tiet nhieu dong, vd canh bao PHP); khong co TONG KET thi in 25 dong cuoi. Dung case, khong `| grep -q`.
+          # show_fail "$out" [mau] [toi_da]: dong khop + chi tiet nhieu dong sau FAIL (ci-show-fail.py); khong co TONG KET thi 25 dong cuoi. Dung case, khong `| grep -q`.
           show_fail() { printf '%s\n' "$1" | python3 scripts/tools/ci-show-fail.py "${2:-FAIL|TONG KET}" "${3:-90}" || :; case "$1" in *"TONG KET"*) ;; *) echo "  (khong co dong TONG KET - 25 dong cuoi:)"; printf '%s\n' "$1" | tail -25 ;; esac; }
           as_root() { case " app-sites-real-test.py lan-tls-keydir-test.py mariadb-relaxed-sleep-real-test.py " in *" $1 "*) echo "sudo -n" ;; esac; }   # bai can root that (1co)
 
@@ -274,7 +270,7 @@ jobs:
             FAIL=1
           fi
           export KTLINT="${TMPDIR:-/tmp}/ktlint-1.3.1"
-          for t in strings-format-test.py kotlin-app-compile-test.py apk-size-report-test.py apk-single-test.py android-security-wiring-test.py release-signing-test.py shield-test.py upload-guard-test.py security-guard-test.py security-extras-test.py security-integrity-test.py security-autoq-test.py security-scan-test.py security-center-test.py security-center-extras-test.py security-events-contract-test.py security-vuln-test.py security-plugin-verify-test.py timezone-test.py ktlint-test.py image-real-test.py consent-wiring-test.py consent-real-test.py ci-wiring-test.py php-harden-test.py limit-conn-test.py login-gate-test.py supply-chain-test.py admin-session-test.py objectcache-epoch-test.py nginx-deny-test.py admin-thirdparty-test.py staging-fault-test.py core-rollback-test.py plugin-rollback-test.py sitecheck-test.py threatfeed-test.py plugin-guard-test.py vpatch-test.py mutation-tool-test.py handoff-split-test.py emulator-layout-test.py tde-lifecycle-test.py mariadb-tde-test.py s3-backup-test.py mem-sleep-test.py edge-to-edge-test.py empty-states-test.py section-groups-test.py staging-realdb-test.py staging-realwp-test.py fullstack-realwp-test.py slowlog-test.py pagecache-test.py pagecache-purge-test.py healthz-test.py ipv6-test.py elf-closure-test.py collect-libs-test.sh generic-runtime-lib-test.sh generic-supervisor-test.py runtime-scripts-test.py front-proxy-test.py site-profile-test.py generic-php-test.py site-deps-test.py startlamp-loop-test.py mu-plugin-test.py preset-test.py i18n-parity-test.py termux-lock-test.py reproducible-zip-test.sh loadtest-test.sh static-tools-test.py uptime-port-test.py uptime-guide-test.py sbom-test.py health-test.py action-audit-test.py dumpscan-port-test.py protect-test.py protect-nginx-test.py alertjson-port-test.py temp-port-test.py verify-restore-test.py update-merge-port-test.py config-validate-test.py data-lifecycle-port-test.py upload-logic-port-test.py docs-consistency-test.py docs-code-sync-test.py ci-lint-render-test.py build-sandbox-readelf-test.py termux-deps-recursive-test.py php85-compat-test.py java-real-jdk-test.py php-tuning-test.py request-id-test.py secret-store-test.py coverage-script-test.py baseline-profile-test.py ui-state-test.py api-status-test.py api-nginx-real-test.py logs-jsonl-test.py pdf-traceability-test.py pdf3-traceability-test.py qr-code-test.py alert-rules-test.py wsgi-server-test.py asgi-server-test.py wsgi-wiring-test.py wppocket-cli-test.py chaos-test.py restore-marker-test.py chaos-device-test.py legal-docs-test.py extending-docs-test.py a11y-audit-test.py skeleton-test.py image-optimize-test.py value-docs-test.py issue-link-test.py innodb-relaxed-test.py ui-ux-1bt-test.py tde-recovery-tool-test.py tde-keystore-test.py lan-ip-change-test.py lan-tls-browser-test.py gd-min-test.py fetch-bundle-test.py egress-guard-test.py sandbox-test.py generic-sandbox-test.py landlock-test.py gd-freetype-test.py admin-sites-test.py multisite-test.py db-secrets-test.py multisite-real-test.py app-sites-test.py app-sites-real-test.py pack-site-test.py site-files-test.py; do
+          for t in strings-format-test.py kotlin-app-compile-test.py apk-size-report-test.py apk-single-test.py android-security-wiring-test.py release-signing-test.py shield-test.py upload-guard-test.py security-guard-test.py security-extras-test.py security-integrity-test.py security-autoq-test.py security-scan-test.py security-center-test.py security-center-extras-test.py security-events-contract-test.py security-vuln-test.py security-plugin-verify-test.py timezone-test.py ktlint-test.py image-real-test.py consent-wiring-test.py consent-real-test.py ci-wiring-test.py php-harden-test.py limit-conn-test.py login-gate-test.py supply-chain-test.py admin-session-test.py objectcache-epoch-test.py nginx-deny-test.py admin-thirdparty-test.py staging-fault-test.py core-rollback-test.py plugin-rollback-test.py sitecheck-test.py threatfeed-test.py plugin-guard-test.py vpatch-test.py mutation-tool-test.py handoff-split-test.py emulator-layout-test.py tde-lifecycle-test.py mariadb-tde-test.py s3-backup-test.py mem-sleep-test.py edge-to-edge-test.py empty-states-test.py section-groups-test.py staging-realdb-test.py staging-realwp-test.py fullstack-realwp-test.py slowlog-test.py pagecache-test.py pagecache-purge-test.py healthz-test.py ipv6-test.py elf-closure-test.py collect-libs-test.sh generic-runtime-lib-test.sh generic-supervisor-test.py runtime-scripts-test.py front-proxy-test.py site-profile-test.py generic-php-test.py site-deps-test.py startlamp-loop-test.py mu-plugin-test.py preset-test.py i18n-parity-test.py termux-lock-test.py reproducible-zip-test.sh loadtest-test.sh static-tools-test.py uptime-port-test.py uptime-guide-test.py sbom-test.py health-test.py action-audit-test.py dumpscan-port-test.py protect-test.py protect-nginx-test.py alertjson-port-test.py temp-port-test.py verify-restore-test.py update-merge-port-test.py config-validate-test.py data-lifecycle-port-test.py upload-logic-port-test.py docs-consistency-test.py docs-code-sync-test.py ci-lint-render-test.py build-sandbox-readelf-test.py termux-deps-recursive-test.py php85-compat-test.py storage-wear-test.py pwa-admin-test.py plugin-compat-test.py java-real-jdk-test.py php-tuning-test.py request-id-test.py secret-store-test.py coverage-script-test.py baseline-profile-test.py ui-state-test.py api-status-test.py api-nginx-real-test.py logs-jsonl-test.py pdf-traceability-test.py pdf3-traceability-test.py pdf4-traceability-test.py qr-code-test.py alert-rules-test.py wsgi-server-test.py asgi-server-test.py wsgi-wiring-test.py wppocket-cli-test.py chaos-test.py restore-marker-test.py chaos-device-test.py legal-docs-test.py extending-docs-test.py a11y-audit-test.py skeleton-test.py image-optimize-test.py value-docs-test.py issue-link-test.py innodb-relaxed-test.py ui-ux-1bt-test.py tde-recovery-tool-test.py tde-keystore-test.py lan-ip-change-test.py lan-tls-browser-test.py gd-min-test.py fetch-bundle-test.py egress-guard-test.py sandbox-test.py generic-sandbox-test.py landlock-test.py gd-freetype-test.py admin-sites-test.py multisite-test.py db-secrets-test.py multisite-real-test.py app-sites-test.py app-sites-real-test.py pack-site-test.py site-files-test.py; do
             case "$t" in *.sh) RUNNER=bash ;; *) RUNNER=python3 ;; esac   # .sh dung cu phap bash (vd [[ ]] trong reproducible_zip.sh)
             SUDO=$(as_root "$t")   # bai thiet ke chay bang root (setpriv 65534, /system/bin/sh, chown): user `runner` khong tai hien duoc (1co)
             # FS_REQUIRE_XML=1: runner CI co php-xml (SimpleXML) nen sitemap phai kiem NOI DUNG XML that; neu thieu thi that bai chu khong 'bo qua' (xanh gia).
@@ -296,12 +292,9 @@ jobs:
           else
             echo "threatfeed-test.py nhom T (sudo, TF_REQUIRE_TLS=1): $(echo "$out" | tail -1)"
           fi
-          # HANDOFF.md muc 1bv (P1.8): ma hoa du lieu khi luu tren MARIADB THAT (mariadb-server da cai bang apt o buoc dau cua job nay; MARIADB_SYSTEM=1 de bai kiem
-          # dung ban he thong). Vong lap tren chi chay phan KHONG can MariaDB (mariadb-tde-test.py in "BO QUA"); phan that chay o day voi TDE_REQUIRE=1 (khong tim
-          # thay MariaDB = HONG chu khong xanh gia). Mac dinh hong -> ::warning:: vi chua tung chay tren runner that (AppArmor/duong dan goi co the khac); dat bien repo
-          # TDE_REAL_STRICT=1 sau lan xanh dau tien de hong thi DUNG build.
-          # 1ci-G: khoa FIFO nam o $DATA/tde/fifo (khong con trong lamp-run/); file_key_management chi doc khoa qua FIFO tu MariaDB >= 11.8 -> tren runner Ubuntu 24.04
-          # (MariaDB 10.11) cac muc keystore that tu in 'BO QUA (MariaDB < 11.8)' (khong phai xanh gia, cung khong phai loi); muon chay that, cai MariaDB >= 11.8 (MARIADB_BASEDIR).
+          # HANDOFF.md muc 1bv (P1.8): ma hoa du lieu tren MARIADB THAT (mariadb-server cai bang apt o dau job; MARIADB_SYSTEM=1). Vong lap tren chi chay phan KHONG can
+          # MariaDB; phan that chay o day voi TDE_REQUIRE=1. Hong -> ::warning:: (chua xanh lan dau); dat bien repo TDE_REAL_STRICT=1 de hong thi DUNG build.
+          # 1ci-G: khoa FIFO o $DATA/tde/fifo; keystore that chi chay tren MariaDB >= 11.8 (MariaDB 10.11 in 'BO QUA (MariaDB < 11.8)': khong phai xanh gia).
           # 1bw: + keystore/FIFO (tde-keystore), danh thuc MariaDB sau Auto-Sleep (wake-mariadb, can PHP CLI), TAT ma hoa (tde-decrypt)
           for t in mariadb-tde-test.py tde-lifecycle-test.py tde-keystore-test.py wake-mariadb-test.py tde-decrypt-test.py mariadb-relaxed-sleep-real-test.py; do
             if ! out=$($(as_root "$t") env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 MARIADB_SYSTEM=1 TDE_REQUIRE=1 WAKE_REQUIRE=1 TDE_RECOVERY_REQUIRE=1 MARIADB_REAL_REQUIRE=1 python3 scripts/tests/$t 2>&1); then
@@ -391,16 +384,21 @@ jobs:
 
           if [ "$FAIL" -ne 0 ]; then
             echo ""
-            echo "=== CO LOI CU PHAP O TREN - dung build som, xem chi tiet phia tren ==="
+            echo "=== CO LOI O TREN - xem chi tiet phia tren ==="
             sleep 2   # de `tee` ghi het dau ra truoc khi doc tep
             echo "=== TOM TAT: $(grep -c '^LOI' "$LINT_LOG") dong LOI (moi dong cung la mot ::error:: o trang Summary) ==="
             # dong "LOI ...:" ket thuc bang dau hai cham (vd "LOI CU PHAP NGINX:") -> kem dong ngay sau (noi dung loi that)
             awk '/^LOI/ { l = $0; if (l ~ /:$/ && (getline nxt) > 0) l = l " " nxt; print l }' "$LINT_LOG" | while IFS= read -r l; do echo "::error::${l:0:400}"; done
             sleep 1
-            exit 1
+            # 1cr: bai hong KHONG con chan build APK (CI 12/12: 1 bai tich hop hong 3 vong lien tiep nen buoc Gradle chua tung chay): build van tiep, buoc cuoi job
+            # ("Ket luan kiem thu") danh dau job DO. Dat bien repo STOP_ON_TEST_FAIL=1 de dung som nhu cu.
+            if [ "${{ vars.STOP_ON_TEST_FAIL }}" = "1" ]; then exit 1; fi
+            echo "::warning::Co bai kiem thu hong (xem TOM TAT) - van build APK de thu; job se do o buoc cuoi, KHONG phat hanh ban nay."
+            echo "$FAIL" > "$RUNNER_TEMP/tests-failed"
+          else
+            echo ""
+            echo "=== Tat ca kiem tra cu phap deu PASS ==="
           fi
-          echo ""
-          echo "=== Tat ca kiem tra cu phap deu PASS ==="
 
       - name: Cai dat Android SDK
         # KHONG dung android-actions/setup-android nua: README chinh thuc cua
@@ -754,6 +752,15 @@ jobs:
           else
             echo "Gradle/AGP tat dinh voi cung dau vao (APK giong tung byte)."
           fi
+
+      - name: Ket luan kiem thu (bai hong khong chan build APK de thu, nhung job van DO)
+        if: ${{ always() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/tests-failed" ]; then
+            echo "::error::Co bai kiem thu hong o buoc 'Kiem tra cu phap PHP/shell/nginx TRUOC khi build' - APK (neu co) chi de thu, KHONG phat hanh. Xem TOM TAT o do."
+            exit 1
+          fi
+          echo "Moi kiem thu deu PASS."
 
   # De xuat DeepSeek muc M2 (xem HANDOFF.md muc 10 + muc 1at) - "End-to-end
   # test tren emulator (co san tren GitHub Actions), bat loi runtime truoc
