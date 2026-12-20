@@ -812,6 +812,19 @@ jobs:
       - name: Lay ma nguon
         uses: actions/checkout@v4
 
+      # Repo CHI luu file .zip nguon (khong checkin source): checkout KHONG co scripts/. CI 19/12 (lan dau job nay chay): ca 3 API do voi
+      # "can't open file scripts/tools/emulator_layout_check.py" (HANDOFF.md muc 1cx-A). Giai nen y het job build / runtime-packaging.
+      - name: Giai nen ma nguon tu file zip o goc repo (cung cach job build)
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -iname "*.zip" | head -1)
+          [ -n "$ZIP_FILE" ] || { echo "LOI: khong thay file .zip o goc repo" >&2; exit 1; }
+          EXTRACT_DIR="$RUNNER_TEMP/source-extracted"; rm -rf "$EXTRACT_DIR"; mkdir -p "$EXTRACT_DIR"
+          unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
+          ENTRIES=$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1)
+          if [ "$(printf '%s\n' "$ENTRIES" | grep -c .)" -eq 1 ] && [ -d "$ENTRIES" ]; then SRC_DIR="$ENTRIES"; else SRC_DIR="$EXTRACT_DIR"; fi
+          cp -a "$SRC_DIR"/. .
+          test -f scripts/tools/emulator_layout_check.py || { echo "LOI: sau khi giai nen van thieu scripts/tools/emulator_layout_check.py" >&2; exit 1; }
+
       - name: Tai APK vua build
         uses: actions/download-artifact@v4
         with:
