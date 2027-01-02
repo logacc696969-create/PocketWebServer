@@ -249,6 +249,15 @@ jobs:
           else
             echo "code-layout-real-test.py: $(echo "$out" | tail -1)"
           fi
+          # 1ds: cai thu vien tren may (composer/npm/pip) THAT, trong hop cat cua website
+          DT="$(mktemp -d)"; for t in composer npm pip wheels; do bash scripts/runtimes/deps-tools.sh "$t" "$DT" || FAIL=1; done
+          if ! out=$(env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 SITE_DEPS_REQUIRE=1 "DEPS_TOOLS=$DT" python3 scripts/tests/panel-deps-test.py 2>&1); then
+            show_fail "$out"
+            echo "LOI: kiem thu panel-deps-test.py THAT BAI"
+            FAIL=1
+          else
+            echo "panel-deps-test.py: $(echo "$out" | tail -1)"
+          fi
           # IP xau voi DU LIEU THAT (1by-H): ban sao Spamhaus DROP tren GitHub (firehol/blocklist-ipsets, KHONG phai tu Spamhaus)
           # -> ma san pham that -> nginx that. Lay du lieu loi = dung build (THREATFEED_REAL_REQUIRE=1).
           TF_DIR="${TMPDIR:-/tmp}/tf-real-data"; rm -rf "$TF_DIR"
@@ -270,7 +279,7 @@ jobs:
             FAIL=1
           fi
           export KTLINT="${TMPDIR:-/tmp}/ktlint-1.3.1"
-          for t in strings-format-test.py kotlin-app-compile-test.py apk-size-report-test.py apk-single-test.py android-security-wiring-test.py release-signing-test.py shield-test.py upload-guard-test.py security-guard-test.py security-extras-test.py security-integrity-test.py security-autoq-test.py security-scan-test.py security-center-test.py security-center-extras-test.py security-events-contract-test.py security-vuln-test.py security-plugin-verify-test.py timezone-test.py ktlint-test.py image-real-test.py consent-wiring-test.py consent-real-test.py ci-wiring-test.py php-harden-test.py limit-conn-test.py login-gate-test.py supply-chain-test.py admin-session-test.py objectcache-epoch-test.py nginx-deny-test.py admin-thirdparty-test.py staging-fault-test.py core-rollback-test.py plugin-rollback-test.py sitecheck-test.py threatfeed-test.py plugin-guard-test.py vpatch-test.py mutation-tool-test.py handoff-split-test.py emulator-layout-test.py tde-lifecycle-test.py mariadb-tde-test.py s3-backup-test.py mem-sleep-test.py edge-to-edge-test.py empty-states-test.py section-groups-test.py staging-realdb-test.py staging-realwp-test.py fullstack-realwp-test.py slowlog-test.py pagecache-test.py pagecache-purge-test.py healthz-test.py ipv6-test.py elf-closure-test.py collect-libs-test.sh generic-runtime-lib-test.sh generic-supervisor-test.py runtime-scripts-test.py front-proxy-test.py site-profile-test.py generic-php-test.py site-deps-test.py startlamp-loop-test.py mariadb-share-select-test.py mu-plugin-test.py preset-test.py i18n-parity-test.py termux-lock-test.py reproducible-zip-test.sh loadtest-test.sh static-tools-test.py uptime-port-test.py uptime-guide-test.py sbom-test.py health-test.py action-audit-test.py dumpscan-port-test.py protect-test.py protect-nginx-test.py alertjson-port-test.py temp-port-test.py verify-restore-test.py update-merge-port-test.py config-validate-test.py data-lifecycle-port-test.py upload-logic-port-test.py docs-consistency-test.py docs-code-sync-test.py ci-lint-render-test.py build-sandbox-readelf-test.py termux-deps-recursive-test.py php85-compat-test.py storage-wear-test.py pwa-admin-test.py plugin-compat-test.py java-real-jdk-test.py php-tuning-test.py request-id-test.py secret-store-test.py coverage-script-test.py baseline-profile-test.py ui-state-test.py api-status-test.py api-nginx-real-test.py logs-jsonl-test.py pdf-traceability-test.py pdf3-traceability-test.py pdf4-traceability-test.py qr-code-test.py alert-rules-test.py wsgi-server-test.py asgi-server-test.py wsgi-wiring-test.py wppocket-cli-test.py chaos-test.py restore-marker-test.py chaos-device-test.py legal-docs-test.py extending-docs-test.py a11y-audit-test.py skeleton-test.py image-optimize-test.py value-docs-test.py issue-link-test.py innodb-relaxed-test.py ui-ux-1bt-test.py tde-recovery-tool-test.py tde-keystore-test.py lan-ip-change-test.py lan-tls-browser-test.py gd-min-test.py fetch-bundle-test.py egress-guard-test.py sandbox-test.py generic-sandbox-test.py landlock-test.py gd-freetype-test.py admin-sites-test.py multisite-test.py db-secrets-test.py multisite-real-test.py app-sites-test.py app-sites-real-test.py pack-site-test.py site-files-test.py admin-remote-test.py termux-openssl3-test.py site-source-tmp-test.py php-pack-prune-test.py dbtune-real-test.py db-config-test.py admin-database-test.py ft-search-test.py android-userland-test.py rest-methods-test.py installer-guard-test.py owner-panel-test.py public-links-test.py tenant-panel-test.py tenant-apps-test.py; do
+          for t in strings-format-test.py kotlin-app-compile-test.py apk-size-report-test.py apk-single-test.py android-security-wiring-test.py release-signing-test.py shield-test.py upload-guard-test.py security-guard-test.py security-extras-test.py security-integrity-test.py security-autoq-test.py security-scan-test.py security-center-test.py security-center-extras-test.py security-events-contract-test.py security-vuln-test.py security-plugin-verify-test.py timezone-test.py ktlint-test.py image-real-test.py consent-wiring-test.py consent-real-test.py ci-wiring-test.py php-harden-test.py limit-conn-test.py login-gate-test.py supply-chain-test.py admin-session-test.py objectcache-epoch-test.py nginx-deny-test.py admin-thirdparty-test.py staging-fault-test.py core-rollback-test.py plugin-rollback-test.py sitecheck-test.py threatfeed-test.py plugin-guard-test.py vpatch-test.py mutation-tool-test.py handoff-split-test.py emulator-layout-test.py tde-lifecycle-test.py mariadb-tde-test.py s3-backup-test.py mem-sleep-test.py edge-to-edge-test.py empty-states-test.py section-groups-test.py staging-realdb-test.py staging-realwp-test.py fullstack-realwp-test.py slowlog-test.py pagecache-test.py pagecache-purge-test.py healthz-test.py ipv6-test.py elf-closure-test.py collect-libs-test.sh generic-runtime-lib-test.sh generic-supervisor-test.py runtime-scripts-test.py front-proxy-test.py site-profile-test.py generic-php-test.py site-deps-test.py startlamp-loop-test.py mariadb-share-select-test.py mu-plugin-test.py preset-test.py i18n-parity-test.py termux-lock-test.py reproducible-zip-test.sh loadtest-test.sh static-tools-test.py uptime-port-test.py uptime-guide-test.py sbom-test.py health-test.py action-audit-test.py dumpscan-port-test.py protect-test.py protect-nginx-test.py alertjson-port-test.py temp-port-test.py verify-restore-test.py update-merge-port-test.py config-validate-test.py data-lifecycle-port-test.py upload-logic-port-test.py docs-consistency-test.py docs-code-sync-test.py ci-lint-render-test.py build-sandbox-readelf-test.py termux-deps-recursive-test.py php85-compat-test.py storage-wear-test.py pwa-admin-test.py plugin-compat-test.py java-real-jdk-test.py php-tuning-test.py request-id-test.py secret-store-test.py coverage-script-test.py baseline-profile-test.py ui-state-test.py api-status-test.py api-nginx-real-test.py logs-jsonl-test.py pdf-traceability-test.py pdf3-traceability-test.py pdf4-traceability-test.py qr-code-test.py alert-rules-test.py wsgi-server-test.py asgi-server-test.py wsgi-wiring-test.py wppocket-cli-test.py chaos-test.py restore-marker-test.py chaos-device-test.py legal-docs-test.py extending-docs-test.py a11y-audit-test.py skeleton-test.py image-optimize-test.py value-docs-test.py issue-link-test.py innodb-relaxed-test.py ui-ux-1bt-test.py tde-recovery-tool-test.py tde-keystore-test.py lan-ip-change-test.py lan-tls-browser-test.py gd-min-test.py fetch-bundle-test.py egress-guard-test.py sandbox-test.py generic-sandbox-test.py landlock-test.py gd-freetype-test.py admin-sites-test.py site-detect-test.py runtime-pack-test.py multisite-test.py db-secrets-test.py multisite-real-test.py app-sites-test.py app-sites-real-test.py pack-site-test.py site-files-test.py admin-remote-test.py termux-openssl3-test.py site-source-tmp-test.py php-pack-prune-test.py dbtune-real-test.py db-config-test.py admin-database-test.py ft-search-test.py android-userland-test.py rest-methods-test.py installer-guard-test.py owner-panel-test.py public-links-test.py tenant-panel-test.py tenant-apps-test.py; do
             case "$t" in *.sh) RUNNER=bash ;; *) RUNNER=python3 ;; esac   # .sh dung cu phap bash (vd [[ ]] trong reproducible_zip.sh)
             SUDO=$(as_root "$t")   # bai thiet ke chay bang root (setpriv 65534, /system/bin/sh, chown): user `runner` khong tai hien duoc (1co)
             # FS_REQUIRE_XML=1: runner CI co php-xml (SimpleXML) nen sitemap phai kiem NOI DUNG XML that; neu thieu thi that bai chu khong 'bo qua' (xanh gia).
@@ -482,6 +491,7 @@ jobs:
           bash "scripts/runtimes/${RUNTIME}.sh" aarch64 ./runtime-out-arm64
           # runtime ung dung (Node/Python) cho website PHU: chi khi site.config.json co "site_runtimes" va runtime chinh la php (docs/MULTISITE.md, HANDOFF.md muc 1cg)
           SITE_RT="$(jq -r '(.site_runtimes // []) | join(" ")' site.config.json)"
+          rm -rf ./runtime-pre-arm64 && cp -r ./runtime-out-arm64 ./runtime-pre-arm64   # 1dt: ban chua co Node/Python, de tach goi
           if [ "$RUNTIME" = "php" ] && [ -n "$SITE_RT" ]; then bash scripts/runtimes/site_runtimes.sh aarch64 ./runtime-out-arm64 "$SITE_RT"; fi
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
           cp ./runtime-out-arm64/*.so app/src/main/jniLibs/arm64-v8a/
@@ -527,6 +537,7 @@ jobs:
           RUNTIME="${{ steps.cfg.outputs.runtime }}"
           bash "scripts/runtimes/${RUNTIME}.sh" arm ./runtime-out-armv7
           SITE_RT="$(jq -r '(.site_runtimes // []) | join(" ")' site.config.json)"
+          rm -rf ./runtime-pre-armv7 && cp -r ./runtime-out-armv7 ./runtime-pre-armv7   # 1dt: ban chua co Node/Python, de tach goi
           if [ "$RUNTIME" = "php" ] && [ -n "$SITE_RT" ]; then bash scripts/runtimes/site_runtimes.sh arm ./runtime-out-armv7 "$SITE_RT"; fi
           mkdir -p app/src/main/jniLibs/armeabi-v7a
           cp ./runtime-out-armv7/*.so app/src/main/jniLibs/armeabi-v7a/
@@ -768,6 +779,48 @@ jobs:
           fi
           echo "Moi kiem thu deu PASS."
 
+      # 1dt: ban gon (APK chinh khong co Node/Python) + 2 split APK tai sau. Chay CUOI job: sua jniLibs/www.zip sau khi ban day du da build va tai len.
+      - name: Ban gon + goi Node/Python tai sau
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # goi PHAI cung khoa ky voi APK duoc phat hanh: co khoa rieng thi build release, khong thi debug
+          V=Debug; v=debug
+          if [ "${HAS_RELEASE_KEY:-}" = "true" ]; then
+            (umask 077; printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release-goi.jks")
+            export RELEASE_KEYSTORE_FILE="$RUNNER_TEMP/release-goi.jks"; V=Release; v=release
+          fi
+          if [ ! -d runtime-pre-arm64 ] || [ "$(jq -r '.runtime // "php"' site.config.json)" != "php" ] || [ "$(jq -r '(.site_runtimes // []) | sort | join(" ")' site.config.json)" != "node python" ]; then
+            echo "Bo qua: can runtime php va site_runtimes = node + python"; mkdir -p slim; echo "khong tao goi" > slim/BO-QUA.txt; exit 0
+          fi
+          SPECS="arm64-v8a:aarch64:runtime-pre-arm64"
+          [ -d runtime-pre-armv7 ] && SPECS="$SPECS armeabi-v7a:arm:runtime-pre-armv7"
+          python3 scripts/tools/split_packs.py . $SPECS
+          VN=""
+          case "$GITHUB_REF" in refs/tags/v*) VN="-PappVersionName=${GITHUB_REF_NAME#v}" ;; esac
+          # noi dat goi: GitHub Releases cua chinh repo (job "release", chi tag v*). Ung dung van kiem SHA-256 du tai tu dau
+          URL="$(jq -r '.runtime_pack_url // ""' site.config.json)"
+          case "$GITHUB_REF" in refs/tags/v*) [ -n "$URL" ] || URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" ;; esac
+          gradle ":runtime_node:assemble$V" ":runtime_python:assemble$V" -PwppPacks=1 --stacktrace $VN
+          mkdir -p slim
+          cp "runtime_node/build/outputs/apk/$v/runtime_node-$v.apk" "runtime_python/build/outputs/apk/$v/runtime_python-$v.apk" slim/
+          python3 scripts/tools/pin_packs.py app/src/main/assets/runtime-packs.txt "$URL" "runtime_node=slim/runtime_node-$v.apk" "runtime_python=slim/runtime_python-$v.apk"
+          gradle ":app:assemble$V" -PwppPacks=1 --stacktrace $VN
+          cp "app/build/outputs/apk/$v/app-$v.apk" slim/app-gon.apk
+          rm -f "$RUNNER_TEMP/release-goi.jks"
+          ls -l slim; sha256sum slim/*.apk
+
+      - name: Upload ban gon + goi
+        uses: actions/upload-artifact@v6
+        with:
+          name: wp-pocket-server-slim-va-goi
+          path: slim/*
+
+
   # De xuat DeepSeek muc M2 (xem HANDOFF.md muc 10 + muc 1at) - "End-to-end
   # test tren emulator (co san tren GitHub Actions), bat loi runtime truoc
   # khi nguoi dung cai".
@@ -902,6 +955,12 @@ jobs:
           name: ${{ steps.pick.outputs.artifact }}
           path: ./apk-download
 
+      - name: Tai ban gon + goi Node/Python (cung khoa ky voi APK phat hanh)
+        uses: actions/download-artifact@v7
+        with:
+          name: wp-pocket-server-slim-va-goi
+          path: ./apk-download
+
       - name: Tai SBOM (neu co)
         continue-on-error: true
         uses: actions/download-artifact@v7
@@ -921,12 +980,63 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease" ;; esac
           SBOM=""; [ -f ./sbom.cdx.json ] && SBOM="./sbom.cdx.json"
           gh release create "$GITHUB_REF_NAME" ./*.apk ./SHA256SUMS.txt $SBOM \
-            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes $PRE
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes $PRE --draft
+          # gan DU tep roi moi cong bo: repo bat "release immutability" thi tu luc nay khong ai sua/them tep duoc
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
 
   # Kiem tra DONG GOI that cua node/python/static tren goi Termux that (HANDOFF.md muc 1bi): chay NGUYEN scripts/runtimes/*.sh voi mang, roi
   # check-runtime-closure.py doc DT_NEEDED cua MOI ELF trong runtime-out de xac nhan moi thu vien deu co mat (truc tiep hoac qua soname-map)
   # - phat hien loi "library libz.so.1 not found" NGAY O CI thay vi tren dien thoai. continue-on-error: day la duong dong goi MOI chua tung
   # chay tren thiet bi that, nen cho den khi duoc xac nhan, job nay chi BAO (dau X o job) chu khong chan APK/Release.
+  # 1dt: lay bo cuc THAT cua goi Termux cho ngon ngu it dung, de viet goi tai sau khong phai doan. Chi chay tay (workflow_dispatch), chi DOC.
+  do-goi-ngon-ngu:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Giai nen file zip nguon (repo chi luu file zip, khong checkin source truc tiep)
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -iname "*.zip" | head -1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "LOI: khong tim thay file .zip nao o goc repo. Cac file hien co:" >&2
+            ls -la >&2
+            exit 1
+          fi
+          echo "Tim thay file zip nguon: $ZIP_FILE"
+
+          EXTRACT_DIR="$RUNNER_TEMP/source-extracted"
+          rm -rf "$EXTRACT_DIR"
+          mkdir -p "$EXTRACT_DIR"
+          unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
+
+          ENTRIES=$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1)
+          ENTRY_COUNT=$(printf '%s\n' "$ENTRIES" | grep -c .)
+          if [ "$ENTRY_COUNT" -eq 1 ] && [ -d "$ENTRIES" ]; then
+            echo "Zip co 1 thu muc con boc ngoai ($ENTRIES) - nhay vao trong do"
+            SRC_DIR="$ENTRIES"
+          else
+            SRC_DIR="$EXTRACT_DIR"
+          fi
+
+          WF=".github/workflows/build-apk.yml"
+          if [ -f "$SRC_DIR/$WF" ] && [ -f "$WF" ] && ! cmp -s "$SRC_DIR/$WF" "$WF"; then
+            echo "::warning title=Workflow trong repo KHAC ban trong zip::GitHub dang chay .github/workflows/build-apk.yml CU cua repo, khong phai ban trong file zip. Thay file nay trong repo bang ban trong zip."
+            { echo "### Canh bao: workflow trong repo KHAC ban trong zip"; echo ""; echo "GitHub chay \`.github/workflows/build-apk.yml\` cua **repo**, khong phai ban nam trong file zip. Sua doi o workflow trong zip chua co tac dung cho den khi ban thay file do trong repo."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+
+          echo "Copy noi dung tu $SRC_DIR ra goc repo..."
+          cp -a "$SRC_DIR"/. .
+      - name: Do goi Ruby / Java / Go / .NET
+        run: bash scripts/tools/probe_lang_packs.sh aarch64 probe-out
+      - name: Upload ket qua do
+        uses: actions/upload-artifact@v6
+        with:
+          name: do-goi-ngon-ngu
+          path: probe-out/*.txt
+
   runtime-packaging:
     runs-on: ubuntu-latest
     continue-on-error: true
